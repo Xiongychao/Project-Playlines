@@ -12,6 +12,7 @@ import { eventually, launchBrowser } from './playwright.mjs';
 import { exerciseCompetitionEditor } from './competition-editor.mjs';
 import { exerciseCompetitionRoundtrip } from './competition-editor-roundtrip.mjs';
 import { verifyPriorityLessons } from './competition-priority.mjs';
+import { meters } from './court-checks.mjs';
 
 const firstBatch = ['cba-post-double', 'cba-two-three-zone'];
 const roster = ['d1', 'd2', 'd3', 'd4', 'd5', 'o1', 'o2', 'o3', 'o4', 'o5'];
@@ -78,7 +79,8 @@ async function download(page, button, filename) {
 
 function png(bytes) {
   assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
-  assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [1800, 1120]);
+  const [width, height] = [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+  assert.ok([1056,2040].includes(width) && height === 1152, 'Match the PNG dimensions for one of the two court types');
 }
 
 function verifyArchive(bytes, count) {
@@ -348,7 +350,8 @@ async function checkCourtMarks(page, base, plays) {
         const marker = court.locator(`[data-inbound-anchor="${player.id}"]`);
         assert.equal(await marker.count(), 1, frame.id);
         const [x, y] = (await marker.getAttribute('data-anchor')).split(/[, ]+/).map(Number);
-        assert.ok(Math.hypot(x - 9 * player.x, y - 5.6 * player.y) < 0.02, `${frame.id}: line marker uses authored position`);
+        const [expectedX,expectedY] = meters([player.x,player.y], play.court);
+        assert.ok(Math.hypot(x - expectedX, y - expectedY) < 0.002, `${frame.id}: line marker uses authored position`);
         anchors++;
       }
     }

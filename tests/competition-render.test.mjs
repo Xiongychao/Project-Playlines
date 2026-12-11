@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createContext, runInContext } from 'node:vm';
+import { meters, near } from './court-checks.mjs';
 
 const scope = createContext({ window: {} });
 for (const source of ['court.js', 'player.js']) {
@@ -10,6 +11,11 @@ for (const source of ['court.js', 'player.js']) {
 const { PL } = scope.window;
 const keep = pair => Array.from(pair, value => Math.round(value * 100) / 100);
 const settledAt = (event) => event.result === 'possession' ? event.target : null;
+function assertAnchor(markup, marker, point) {
+  const value = markup.match(marker)?.[1]?.split(',').map(Number);
+  assert.ok(value, 'Marker has a logical anchor');
+  meters(point, 'half').forEach((expected, axis) => near(value[axis], expected, .002, 'Marker axis'));
+}
 
 function eventFrames(event) {
   const ball = settledAt(event);
@@ -54,7 +60,7 @@ test('dead block stops at authored contact regardless of the selected basket', (
   for (const direction of ['left', 'right']) {
     const svg = PL.court(timeline.at(.8).frame, { direction, filter: 'defense', showBall: false });
     assert.match(svg, /data-event-phase="contact"/);
-    assert.match(svg, /data-event-marker="block" data-contact="729.0,313.6"/);
+    assertAnchor(svg, /data-event-marker="block" data-contact="([^"]+)"/, [81,56]);
   }
 });
 
@@ -114,9 +120,14 @@ test('an outside anchor is distinct from the jersey and a dense screen retains i
     players: [{ id: 'o1', x: 98.4, y: 60, inbound: 'baseline' }, { id: 'o5', x: 50, y: 55 }],
     ball: 'o1', actions: [{ kind: 'screen', player: 'o5', target: 'o1', defender: 'd5', points: [[50, 55]], angle: 30 }],
   });
-  assert.match(svg, /data-inbound-anchor="o1" data-anchor="885.6,336.0"/);
-  assert.match(svg, /data-screen-mark="" data-anchor="450.0,308.0"/);
-  assert.match(svg, /visibility="hidden"><path data-screen-glyph="" transform="translate\(450.0,308.0\) rotate\(30\)/);
+  assertAnchor(svg, /data-inbound-anchor="o1" data-anchor="([^"]+)"/, [98.4,60]);
+  assertAnchor(svg, /data-screen-mark="" data-anchor="([^"]+)"/, [50,55]);
+  const wall = svg.match(/visibility="hidden"><path data-screen-glyph="" transform="translate\(([^)]+)\) rotate\(([^)]+)/);
+  assert.ok(wall, 'The hidden logical short wall remains at its original anchor');
+  const localScale = Number(svg.match(/<g transform="scale\(([^)]+)\)"[^>]*>/)?.[1] ?? 'NaN');
+  wall[1].split(',').map(Number).forEach((axis, index) => near(axis * localScale, meters([50,55], 'half')[index], .002, 'Original wall anchor'));
+  const angle = Math.atan2(14 / 824 * .5, 15 / 498 * Math.sqrt(3) / 2) * 180 / Math.PI;
+  near(Number(wall[2]), angle, .01, 'Projected wall angle');
   assert.equal((svg.match(/data-player=/g) || []).length, 2);
   assert.doesNotMatch(PL.court({ players: [{ id: 'o1', x: 85, y: 60, inbound: 'baseline' }] }), /data-inbound-anchor/);
 });

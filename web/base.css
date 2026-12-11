@@ -117,7 +117,7 @@ svg { display: block; }
 .tactic-card { position:relative; border:1px solid var(--line); border-radius: 13px; min-width:0; background:var(--surface); box-shadow:var(--shadow); transition:border-color .15s,box-shadow .15s; }
 .tactic-card:hover { border-color:#c9cbbd; box-shadow:0 6px 19px #26353212; }
 .card-open { display:flex; flex-direction:column; height:100%; border-radius:13px; }
-.card-court { position:relative; display:grid; place-items:center; aspect-ratio: 1.96; overflow:hidden; isolation:isolate; border-radius:12px 12px 0 0; border-bottom:1px solid #e2d3b9; background:#efe0bf; }
+.card-court { position:relative; display:grid; place-items:center; aspect-ratio:var(--card-court-ratio); max-height:225px; overflow:hidden; isolation:isolate; border-radius:12px 12px 0 0; border-bottom:1px solid #e2d3b9; background:#efe0bf; }
 .card-court svg { display:block; height:100%; width:100%; max-height:100%; object-fit:contain; pointer-events:none; }
 .card-content { padding:15px 16px 13px; flex:1; }
 .card-labels { display:flex; align-items:center; gap:8px; min-width:0; height: 22px; }
@@ -231,7 +231,6 @@ svg { display: block; }
   .filter-field > svg { right:5px; }
   .clear-filters { font-size:12px; padding:5px 6px; }
   .card-grid { grid-template-columns:1fr; gap:10px; }
-  .card-court { aspect-ratio: 2.05; }
   .review-hero { min-height:145px; padding:16px; }
   .review-head p { font-size:13px; }
   .review-glyph { position:absolute; z-index:-1; right:-29px; opacity:.16; padding:0; }

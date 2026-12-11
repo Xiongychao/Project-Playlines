@@ -1,4 +1,4 @@
-.pl-court { display: block; width: 100%; height: auto; aspect-ratio: 45 / 28; }
+.pl-court { display: block; width: 100%; height: auto; }
 .court-legend {
   --legend-text: var(--ink, #202922);
   --legend-subtle: var(--muted, #56665d);
@@ -163,6 +163,10 @@ a.court-legend-meta:hover { text-decoration: underline; }
   color: var(--legend-text);
 }
 .court-legend-dialog::backdrop { background: rgba(23, 35, 29, .7); }
+.court-legend-large .pl-court {
+  width: min(100%, calc(max(120px, 100dvh - 190px) * var(--court-ratio)));
+  margin-inline: auto;
+}
 .court-legend-dialog :is(header, footer) {
   display: flex;
   align-items: center;

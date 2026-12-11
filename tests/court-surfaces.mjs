@@ -1,0 +1,338 @@
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { launchBrowser, eventually } from './playwright.mjs';
+import { courtFixture, fixtureIds, saveCourtFixtures, viewports } from './court-fixtures.mjs';
+import { assertCourt, courtMeasure, evidence, near, resultFile, screenshot } from './court-checks.mjs';
+import { httpHost, legacyCheckout, localApp, switchableOrigin } from './court-host.mjs';
+import { plan, upstreamResult } from './model-fixture.mjs';
+
+const board = '[data-ui="board"] svg.pl-court';
+const command = (page, name, value) => page.locator(`[data-command="${name}"]${value === undefined ? '' : `[data-value="${value}"]`}`);
+const open = (page, url, pageHash) => page.goto(`${url}/#${pageHash}`);
+const dimensions = (court) => court === 'full' ? 28 : 14;
+const ids = ['o1','o2','o3','o4','o5','d1','d2','d3','d4','d5'].sort();
+async function roster(court) {
+  const actual = await court.locator('text').evaluateAll(nodes =>
+    nodes.map(node => [node.closest('[data-player]')?.dataset.player, node.textContent.trim()]));
+  assert.deepEqual(actual.sort(), ids.map(id => [id,id[1]]));
+  return actual;
+}
+async function courts(locator, label, rows, viewport) {
+  assert.ok(await locator.count(), 'Expected visible drawings for ' + label);
+  for (const [index, svg] of (await locator.all()).entries()) {
+    const court = await svg.getAttribute('data-court-type');
+    const measure = assertCourt(await courtMeasure(svg), court);
+    await roster(svg);
+    rows.push({ viewport, label, index, court, expected: dimensions(court) / 15, actual: measure.screen, scale: measure.axes });
+  }
+}
+
+async function lists(browser, url) {
+  const rows = [];
+  for (const key of ['D','P']) {
+    const context = await browser.newContext({ viewport:viewports[key], hasTouch:key === 'P', isMobile:key === 'P' });
+    try {
+      const page = await context.newPage();
+      await open(page,url,'personal');
+      await saveCourtFixtures(page);
+      await page.reload();
+      await courts(page.locator('.card-court svg.pl-court'), '个人列表四组合', rows, key);
+      const art = await courtMeasure(page.locator('.hero-art svg.pl-court'));
+      near(art.screen[0] / art.screen[1], 14 / 15, .009, 'Decorative court still has correct intrinsic lines');
+      for (const side of ['offense','defense']) {
+        await open(page,url,'teaching');
+        await page.locator(`[data-tab="${side}"]`).click();
+        await courts(page.locator('.card-court svg.pl-court'), '教学列表 ' + side, rows, key);
+      }
+      for (const id of ['roll','wnba-inbound-lane-jump']) {
+        await open(page,url,`player?id=${id}`);
+        await courts(page.locator(board), id, rows, key);
+      }
+      await open(page,url,'legend');
+      await courts(page.locator('.court-legend-card svg.pl-court'), '动作图例小图', rows, key);
+      await page.locator('.court-legend-card').first().click();
+      await courts(page.locator('dialog[open] svg.pl-court'), '动作图例大图', rows, key);
+      for (const id of fixtureIds) {
+        const play = courtFixture(id);
+        await open(page,url,`player?id=${id}`);
+        await command(page,'jump').nth(1).click();
+        const svg = page.locator(board);
+        const onCourt = async (node) => node.evaluate(el => ({
+          anchors: [...el.querySelectorAll('[data-player]')].map(player => [player.dataset.player,player.dataset.anchor]),
+          actions: [...el.querySelectorAll('[data-action-kind]')].map(a => a.dataset.actionKind),
+        }));
+        await command(page,'notes').click();
+        assert.match(await page.locator('[data-ui="notes"]').innerText(), /球场验收/);
+        assert.ok(!(await svg.textContent()).includes('球场验收'));
+        await command(page,'notes').click();
+        assert.equal(await page.locator('[data-ui="notes"]').isVisible(), false);
+        await command(page,'filter','offense').click();
+        const expectedFrame = await onCourt(svg);
+        const holder = await page.locator('[data-ui="ball-state"]').innerText();
+        await command(page,'tab','images').click();
+        await courts(page.locator('.pl-image-court svg.pl-court'), id + ' 图片卡', rows, key);
+        await command(page,'image-open').first().click();
+        await command(page,'image-next').click();
+        const modal = page.locator('dialog[open]');
+        assert.match(await modal.locator('h2').innerText(), /折线跑位和掩护/);
+        assert.deepEqual(await onCourt(modal.locator('svg.pl-court')), expectedFrame);
+        await courts(modal.locator('svg.pl-court'), id + ' 单图', rows, key);
+        await command(page,'image-close').click();
+        await command(page,'image-group').click();
+        assert.match(await modal.innerText(), /组图预览/);
+        await courts(modal.locator('svg.pl-court'), id + ' 组图', rows, key);
+        await command(page,'image-close').click();
+        await command(page,'tab','steps').click();
+        await courts(page.locator('.pl-steps-court svg.pl-court'), id + ' 步骤图', rows, key);
+        const step = page.locator('.pl-steps-card').nth(1);
+        assert.match(await step.innerText(), new RegExp(holder));
+        await step.getByRole('button',{name:'看这一帧'}).click();
+        assert.deepEqual(await onCourt(svg), expectedFrame);
+        await command(page,'tab','text').click();
+        const line = page.locator('.pl-textboard li').nth(1);
+        assert.match(await line.innerText(), new RegExp(play.frames[1].title));
+        assert.match(await line.innerText(), new RegExp(holder));
+        rows.push({ viewport:key, id, expected:'同帧图片、球权、动作、讲解', actual:{frame:play.frames[1].id, holder, ...expectedFrame}, result:'PASS' });
+      }
+      await screenshot(page,`CB-T06-${key}-text.png`);
+    } finally { await context.close(); }
+  }
+  await resultFile('CB-T06.json', { points:['CB-T06.1','CB-T06.2','CB-T06.3'], result:'PASS', rows });
+}
+
+function fixedPlan(court) {
+  const raw = plan();
+  const direction = court === 'full' ? 'left' : 'right';
+  const positions = { ...raw.frames[0].positions, o1: { x:20,y:35 } };
+  const action = kind => ({ kind, player: kind === 'rebound' ? 'd4' : 'o1', target:null, defender:null, via:[], label:kind === 'rebound' ? '防守4号抢到篮板' : '进攻1号出手' });
+  return {
+    ...raw, court, direction, title: `${court === 'full' ? '全场左攻' : '半场右攻'}出手与篮板`, frames:[
+      { title:'开场', note:'进攻1号持球。', positions, actions:[], ball:'o1' },
+      { title:'出手', note:'进攻1号出手。', positions, actions:[action('shot')], ball:null },
+      { title:'篮板', note:'防守4号抢到篮板。', positions, actions:[action('rebound')], ball:'d4' },
+    ],
+  };
+}
+
+const iframe = page => page.frameLocator('iframe[title="战术应用预览"]');
+async function generate(page, prompt) {
+  const wait = page.waitForResponse(response => response.url().endsWith('/api/generate') && response.request().method() === 'POST');
+  await page.getByLabel('你的战术需求').fill(prompt);
+  await page.getByRole('button',{name:'生成战术应用'}).click();
+  const response = await wait;
+  assert.equal(response.status(),200);
+  const data = await response.json();
+  assert.equal(data.source,'ai');
+  await iframe(page).locator('#ready').waitFor();
+  return data.play;
+}
+async function download(page, filename) {
+  await mkdir(evidence, {recursive:true});
+  const pending = page.waitForEvent('download');
+  await page.getByRole('button', { name:'下载 HTML', exact:true }).click();
+  const path = resolve(evidence, filename);
+  await (await pending).saveAs(path);
+  return path;
+}
+async function moveReplay(view, touch, exactDuration = 2) {
+  const press = locator => touch ? locator.tap() : locator.click();
+  const clock = view.locator('#clock');
+  const range = view.locator('#time');
+  const next = view.getByRole('button',{name:'前进 0.1 秒'});
+  const previous = view.getByRole('button',{name:'后退 0.1 秒'});
+  const main = view.locator('#toggle');
+  await press(view.locator('#frames button').first());
+  await press(next);
+  await press(next);
+  near(Number(await range.inputValue()),.2,.002,'Two forward steps');
+  await press(previous);
+  near(Number(await range.inputValue()),.1,.002,'Back step');
+  assert.match(await clock.innerText(), /^0\.1/);
+  await press(view.locator('#frames button').last());
+  near(Number(await range.inputValue()),exactDuration,.002,'Last frame');
+  assert.equal(await view.locator('#possession').innerText(),'防守 4 号持球');
+  await press(main);
+  await eventually(async () => assert.ok(Number(await range.inputValue()) > .04));
+  await press(main);
+  assert.equal(await main.innerText(),'播放');
+  const paused = Number(await range.inputValue());
+  await view.locator('#time').evaluate(() => new Promise(resolve => setTimeout(resolve,90)));
+  near(Number(await range.inputValue()),paused,.002,'Paused');
+  return { forward:.2, back:.1, last:exactDuration, replayedTo:paused, lastHolder:'d4' };
+}
+async function checkBasket(view, court) {
+  const goal = await view.locator('#court svg').evaluate(() => {
+    const { play } = JSON.parse(document.getElementById('play-data').textContent);
+    const shot = PL.resolveCourtAction(play.frames[1].actions[0],play);
+    const rebound = PL.resolveCourtAction(play.frames[2].actions[0],play);
+    return [shot.points.at(-1),rebound.points[0]];
+  });
+  for (const [x,y] of goal) {
+    const px = (9*x-38)/824*dimensions(court);
+    const py = (5.6*y-31)/498*15;
+    near(px,court === 'full' ? 1.575 : 12.425,1e-6,'Shot/rebound hoop x');
+    near(py,7.5,1e-6,'Shot/rebound hoop y');
+  }
+  await view.locator('#frames button').nth(1).click();
+  const end = (await view.locator('[data-action-kind="shot"]').getAttribute('data-action-end')).split(',').map(Number);
+  await view.locator('#frames button').nth(2).click();
+  const start = (await view.locator('[data-action-kind="rebound"]').getAttribute('data-action-start')).split(',').map(Number);
+  for (const point of [end,start]) {
+    near(point[0],court === 'full' ? 1.575 : 12.425,.002,'Painted hoop route anchor x');
+    near(point[1],7.5,.002,'Painted hoop route anchor y');
+  }
+  return { end,start };
+}
+async function flightSamples(view) {
+  return view.locator('#court svg').evaluate(() => {
+    const { play } = JSON.parse(document.getElementById('play-data').textContent);
+    const timeline = PL.makeTimeline(play);
+    return [.4,.7,1,1.2,1.6,2].map(time => {
+      const {frame} = timeline.at(time);
+      return { time,id:frame.id,ball:frame.ball,flight:frame.flying ?? null };
+    });
+  });
+}
+async function verifyAI(browser, modelRequests, replacement, proxy) {
+  const context = await browser.newContext({ viewport:viewports.D, acceptDownloads:true });
+  const page = await context.newPage();
+  const rows = [];
+  try {
+    await open(page,proxy.url,'generate');
+    const priorPrompt = '旧版 F4 半场投篮和篮板';
+    const oldPlay = await generate(page,priorPrompt);
+    const legacyHtml = await download(page,'CB-T17-旧版.html');
+    const oldDrawing = await courtMeasure(iframe(page).locator('#court svg'),true);
+    assert.throws(() => assertCourt(oldDrawing,'half'), /Painted playing area ratio/);
+    proxy.switchTo(replacement.url);
+    await page.reload();
+    await iframe(page).locator('#ready').waitFor();
+    assert.equal(await page.getByLabel('你的战术需求').inputValue(),priorPrompt);
+    const restoredData = await page.evaluate(() => JSON.parse(localStorage.getItem('playlines-creator-v1')));
+    assert.deepEqual(restoredData.result.play,oldPlay);
+    await checkBasket(iframe(page),'half');
+    const files = [{
+      kind:'half', sample:'旧记录重导', path:await download(page,'CB-T17-旧记录重导.html'),
+      play:oldPlay, flight:await flightSamples(iframe(page)),
+    }];
+    for (const court of ['half','full']) {
+      const prompt = `新版 F4 ${court} 投篮和篮板`;
+      await open(page,proxy.url,'generate');
+      const play = await generate(page,prompt);
+      assert.equal(play.court,court);
+      await page.reload();
+      assert.equal(await page.getByLabel('你的战术需求').inputValue(),prompt);
+      await iframe(page).locator('#ready').waitFor();
+      assert.match(await page.locator('.creator-result small').innerText(), /在线 AI 生成/);
+      const hoop = await checkBasket(iframe(page),court);
+      for (const key of ['D','P','L']) {
+        const viewport = viewports[key];
+        const check = await browser.newContext({ viewport, hasTouch:key !== 'D', isMobile:key !== 'D', acceptDownloads:true });
+        const preview = await check.newPage();
+        try {
+          await open(preview,proxy.url,'generate');
+          await preview.evaluate(data => localStorage.setItem('playlines-creator-v1',JSON.stringify(data)), { prompt, result:{ play,source:'ai',prompt } });
+          await preview.reload();
+          const frame = iframe(preview);
+          await frame.locator('#ready').waitFor();
+          const drawn = assertCourt(await courtMeasure(frame.locator('#court svg')),court);
+          await roster(frame.locator('#court svg'));
+          const metrics = await frame.locator('.transport').evaluate(node =>
+            [...node.querySelectorAll('button,input')].map(element => [element.offsetWidth,element.offsetHeight]));
+          if (key !== 'D') assert.ok(metrics.every(([width,height]) => width >= 44 && height >= 44), JSON.stringify(metrics));
+          if (key === 'P') assert.ok(drawn.drawn[0] >= 330);
+          const interaction = await moveReplay(frame,key !== 'D');
+          await screenshot(preview,`CB-T16-${court}-${key}.png`);
+          rows.push({ viewport:key,court,prompt,expected:`${dimensions(court)}:15; 0.1 秒步进; d4 篮板`,drawn,metrics,interaction,hoop,result:'PASS' });
+        } finally { await check.close(); }
+      }
+      files.push({
+        kind:court, sample:'新生成', path:await download(page,`CB-T17-${court}.html`),
+        play, flight:await flightSamples(iframe(page)),
+      });
+      await page.getByRole('button',{name:'在画板中编辑'}).click();
+      const draft = await page.evaluate(() => {
+        const id = new URLSearchParams(location.hash.split('?')[1]).get('id');
+        return PL.getDraft(id);
+      });
+      assert.deepEqual(draft.frames,play.frames);
+      assert.deepEqual(draft.generation,{prompt,source:'ai'});
+      assertCourt(await courtMeasure(page.locator('.ed-court svg.pl-court')),court);
+    }
+    await open(page,proxy.url,'generate');
+    await page.getByRole('button',{name:'查看离线示例'}).click();
+    await iframe(page).locator('#ready').waitFor();
+    assert.match(await page.locator('.creator-result small').innerText(), /离线示例/);
+    assertCourt(await courtMeasure(iframe(page).locator('#court svg')),'half');
+    assert.deepEqual(modelRequests.map(({ model }) => model), ['deepseek-flash','deepseek-flash','deepseek-flash']);
+    await resultFile('CB-T16.json',{points:['CB-T16.1','CB-T16.2','CB-T16.3'],result:'PASS', modelRequests, rows});
+
+    const offlineRows = [];
+    for (const sample of [...files,{ kind:'half', sample:'原版旧档', path:legacyHtml, play:oldPlay, legacy:true }]) {
+      for (const key of ['D','P','L']) {
+        const offline = await browser.newContext({ viewport:viewports[key], hasTouch:key !== 'D', isMobile:key !== 'D', offline:true });
+        const portable = await offline.newPage();
+        const failures = [];
+        portable.on('pageerror',error => failures.push(error.message));
+        portable.on('console',message => { if (message.type() === 'error') failures.push(message.text()); });
+        portable.on('request', request => { if (/^https?:/.test(request.url())) failures.push(request.url()); });
+        try {
+          await portable.goto(pathToFileURL(sample.path).href);
+          await portable.locator('#ready').waitFor();
+          assert.equal(await portable.locator('#title').innerText(),sample.play.title);
+          assert.deepEqual(await portable.locator('#frames button').allTextContents(),sample.play.frames.map((frame,i) => `${i+1} · ${frame.title}`));
+          await roster(portable.locator('#court svg'));
+          const drawn = await courtMeasure(portable.locator('#court svg'),sample.legacy);
+          if (sample.legacy) near(drawn.screen[0] / drawn.screen[1],824/498,.001,'Legacy HTML retains original drawing');
+          else {
+            assertCourt(drawn,sample.kind);
+            assert.deepEqual(await flightSamples(portable),sample.flight);
+            await checkBasket(portable,sample.kind);
+          }
+          const interaction = await moveReplay(portable,key !== 'D');
+          assert.deepEqual(failures,[]);
+          offlineRows.push({viewport:key,court:sample.kind,sample:sample.sample,expected:sample.legacy ? 824/498 : dimensions(sample.kind)/15,drawn,interaction,result:'PASS'});
+        } finally { await offline.close(); }
+      }
+    }
+    await resultFile('CB-T17.json',{points:['CB-T17.1','CB-T17.2','CB-T17.3'],result:'PASS',rows:offlineRows});
+  } finally { await context.close(); }
+}
+const selection = new Set(process.argv.slice(2));
+const run = id => !selection.size || selection.has(id);
+const browser = await launchBrowser();
+const closers = [() => browser.close()];
+try {
+  let current;
+  const seen = [];
+  if (run('CB-T16') || run('CB-T17')) {
+    const model = await httpHost(async (request,response) => {
+      let text = '';
+      for await (const chunk of request) text += chunk;
+      const { model,input } = JSON.parse(text);
+      seen.push({model,input});
+      response.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(upstreamResult(fixedPlan(input.includes(' full ') ? 'full' : 'half'))));
+    });
+    closers.push(model.close);
+    const baseline = await legacyCheckout();
+    closers.push(baseline.close);
+    const original = await localApp({cwd:baseline.directory,model:model.url});
+    closers.push(original.close);
+    current = await localApp({model:model.url});
+    closers.push(current.close);
+    const proxy = await switchableOrigin(original.url);
+    closers.push(proxy.close);
+    await verifyAI(browser,seen,current,proxy);
+    console.log('PASS CB-T16 CB-T17');
+  }
+  if (run('CB-T06')) {
+    if (!current) {
+      current = await localApp();
+      closers.push(current.close);
+    }
+    await lists(browser,current.url);
+    console.log('PASS CB-T06');
+  }
+} finally { for (const close of closers.reverse()) await close(); }

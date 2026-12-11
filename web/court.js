@@ -6,8 +6,12 @@
   const height = 560;
   const halfRightRimX = 770;
   const fullLeftRimX = 84;
-  const boundary = { left: 38, right: 862, top: 31, bottom: 529 };
-  const mirrorCourt = `translate(${width} 0) scale(-1 1)`;
+  const legacyField = { left: 38, top: 31, length: 824, width: 498 };
+  const fieldWidth = 15;
+  const rimDepth = 1.575;
+  const lineWidth = 0.05;
+  const drawingUnit = 0.03;
+  const lengthFor = court => court === 'full' ? 28 : 14;
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
   const colors = {
     line: '#fff7e8', offense: '#b84427', defense: '#216963', tokenInk: '#fffaf2', tokenStroke: '#fff5e2',
@@ -26,8 +30,46 @@
   const px = ([x, y]) => [Number(x) * width / 100, Number(y) * height / 100];
   const pct = ([x, y]) => [x * 100 / width, y * 100 / height];
   const point = ([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`;
+  const meterPoint = ([x, y]) => `${(x * drawingUnit).toFixed(4)},${(y * drawingUnit).toFixed(4)}`;
   const mix = ([ax, ay], [bx, by], t) => [ax + (bx - ax) * t, ay + (by - ay) * t];
   const distance = ([ax, ay], [bx, by]) => Math.hypot(bx - ax, by - ay);
+
+  const projectPoint = (oldPoint, length) => {
+    const [x, y] = px(oldPoint);
+    return [(x - legacyField.left) * length / legacyField.length, (y - legacyField.top) * fieldWidth / legacyField.width];
+  };
+  PL.projectCourtPoint = (oldPoint, court = 'half') => projectPoint(oldPoint, lengthFor(court));
+  PL.unprojectCourtPoint = ([x, y], court = 'half') => pct([
+    legacyField.left + x * legacyField.length / lengthFor(court),
+    legacyField.top + y * legacyField.width / fieldWidth
+  ]);
+
+  PL.courtGeometry = (court = 'half', direction = 'right') => {
+    const full = court === 'full';
+    const length = lengthFor(court);
+    const left = direction === 'left';
+    const side = full ? 3 : 1.8;
+    const end = 2.1;
+    const width = length + 2 * side;
+    const height = fieldWidth + 2 * end;
+    const hoops = {};
+    if (full || left) hoops.left = [rimDepth, fieldWidth / 2];
+    if (full || !left) hoops.right = [length - rimDepth, fieldWidth / 2];
+    return {
+      length, fieldWidth, width, height, aspectRatio: width / height,
+      viewBox: [-side, -end, width, height], hoops,
+    };
+  };
+
+  PL.hoop = (court = 'half', direction = 'right') => {
+    const rim = court === 'full' ? width - fullLeftRimX : halfRightRimX;
+    return pct([direction === 'left' ? width - rim : rim, height / 2]);
+  };
+
+  PL.fibaHoop = (court = 'half', direction = 'right') => {
+    const geometry = PL.courtGeometry(court, direction);
+    return PL.unprojectCourtPoint(geometry.hoops[direction] || geometry.hoops.right, court);
+  };
 
   function makeTrack(points) {
     const lengths = points.slice(1).map((p, i) => distance(points[i], p));
@@ -72,65 +114,79 @@
     return length ? along / length : 0;
   };
 
-  function halfLines(dark) {
+  const halfStroke = lineWidth / 2;
+  const roundMeters = value => Number(value.toFixed(6));
+  const centerY = fieldWidth / 2;
+  const circleRadius = 1.8 - halfStroke;
+  const arcEnds = (x, radius) => `M${x} ${roundMeters(centerY - radius)}A${radius} ${radius} 0 0`;
+
+  function endLines(dark) {
+    const freeThrowX = roundMeters(5.8 - halfStroke);
+    const keyTop = 5.05 + halfStroke;
+    const keyBottom = 9.95 - halfStroke;
+    const freeThrowArc = arcEnds(freeThrowX, circleRadius);
+    const freeThrowArcEnd = `${freeThrowX} ${roundMeters(centerY + circleRadius)}`;
+    const threeRadius = 6.75 - halfStroke;
+    const cornerY = 0.9 + halfStroke;
+    const cornerBottom = fieldWidth - cornerY;
+    const joinX = roundMeters(rimDepth + Math.sqrt(threeRadius ** 2 - (centerY - cornerY) ** 2));
+    const restrictedRadius = 1.3 - halfStroke;
+    const restrictedTop = roundMeters(centerY - restrictedRadius);
+    const restrictedBottom = roundMeters(centerY + restrictedRadius);
+    const ticks = [1.75, 2.6, 3, 3.85, 4.7].map(x =>
+      `M${x} ${keyTop}v-.12M${x} ${keyBottom}v.12`).join('');
     return `
-      <path d="M534 201H862V359H534Z" fill="${dark ? '#8f9b78' : '#9a5b33'}" fill-opacity=".12" />
-      <path d="M534 201H862V359H534Z
-        M862 58H746C552 58 375 148 375 280S552 502 746 502H862
-        M768 242A38 38 0 0 0 768 318" />
-      <path data-court-line="free-throw" d="M534 221A59 59 0 0 0 534 339" />
-      <path data-court-line="free-throw-back" d="M534 221A59 59 0 0 1 534 339" stroke="${dark ? '#5d7768' : '#be946b'}" stroke-dasharray="7 8" />
-      <path d="M796 250V310" stroke-width="4.3" />
-      <path d="M782 280H796" stroke-width="3" />
-      <circle data-court-line="rim" cx="${halfRightRimX}" cy="280" r="12" stroke-width="3.2" />
-      <path d="M624 201V192M696 201V192M722 201V192M624 359V368M696 359V368M722 359V368" stroke-width="2.3" />`;
+      <rect x="0" y="5.05" width="5.8" height="4.9" fill="${dark ? '#8f9b78' : '#9a5b33'}" fill-opacity=".12" stroke="none" />
+      <path data-court-line="key" d="M0 ${keyTop}H${freeThrowX}V5.7 M${freeThrowX} 9.3V${keyBottom}H0" />
+      <line data-court-line="free-throw-line" x1="${freeThrowX}" y1="5.7" x2="${freeThrowX}" y2="9.3" />
+      <path data-court-line="free-throw" d="${freeThrowArc} 1 ${freeThrowArcEnd}" />
+      <path data-court-line="free-throw-back" d="${freeThrowArc} 0 ${freeThrowArcEnd}" stroke="${dark ? '#5d7768' : '#be946b'}" stroke-dasharray=".18 .2" />
+      <path data-court-line="three-point" d="M0 ${cornerY}H${joinX}A${threeRadius} ${threeRadius} 0 0 1 ${joinX} ${cornerBottom}H0" />
+      <path data-court-line="no-charge" d="M1.2 ${restrictedTop}H${rimDepth}A${restrictedRadius} ${restrictedRadius} 0 0 1 ${rimDepth} ${restrictedBottom}H1.2" />
+      <line data-court-line="backboard" x1="1.2" y1="6.6" x2="1.2" y2="8.4" stroke-width=".075" />
+      <path d="M1.2 7.5H1.335" />
+      <circle data-court-line="rim" cx="${rimDepth}" cy="${centerY}" r=".24" />
+      <path d="${ticks}" />`;
   }
 
-  function fullEndLines(dark) {
-    return `
-      <path d="M38 208H216V352H38Z" fill="${dark ? '#8f9b78' : '#9a5b33'}" fill-opacity=".12" />
-      <path d="M38 208H216V352H38Z
-        M38 64H${fullLeftRimX}A216 216 0 0 1 ${fullLeftRimX} 496H38
-        M${fullLeftRimX} 242A38 38 0 0 1 ${fullLeftRimX} 318" />
-      <path data-court-line="free-throw" d="M216 226A54 54 0 0 1 216 334" />
-      <path data-court-line="free-throw-back" d="M216 226A54 54 0 0 0 216 334" stroke="${dark ? '#5d7768' : '#be946b'}" stroke-dasharray="7 8" />
-      <path d="M66 254V306" stroke-width="4.3" />
-      <path d="M66 280H74" stroke-width="3" />
-      <circle data-court-line="rim" cx="${fullLeftRimX}" cy="280" r="10" stroke-width="3.2" />
-      <path d="M116 208V200M152 208V200M116 352V360M152 352V360" stroke-width="2.3" />`;
-  }
-
-  function floor(full, direction, dark, palette) {
+  function floor(geometry, dark, palette) {
+    const { length, viewBox, hoops } = geometry;
+    const [left, top, outerWidth, outerHeight] = viewBox;
+    const full = length === 28;
+    const midline = full ? 14 : hoops.left ? length : 0;
+    const baseline = hoops.left ? -halfStroke : length + halfStroke;
+    const edgeTop = -halfStroke;
+    const edgeBottom = fieldWidth + halfStroke;
+    const strip = fieldWidth / 17;
     const boards = Array.from({ length: 17 }, (_, i) => {
-      const y = 31 + i * 29.29;
-      const stagger = i * 70 % 340;
-      const crossgrain = Array.from({ length: 5 }, (_, joint) => 38 + stagger + joint * 177)
-        .filter(x => x < 860).map(x => `M${x} ${y.toFixed(1)}v29.2`).join('');
+      const y = roundMeters(i * strip);
+      const stagger = roundMeters(0.2 + i * 2.1 % 10.1);
+      const crossgrain = Array.from({ length: 6 }, (_, joint) => stagger + joint * 5.3)
+        .filter(x => x < length).map(x => `M${roundMeters(x)} ${y}v${roundMeters(strip)}`).join('');
       const fill = (dark ? ['#335348', '#1c352f', '#29463d'] : ['#f9dfb5', '#ce9659', '#e7bd8c'])[i % 5 === 0 ? 0 : i % 4 === 0 ? 1 : 2];
-      return `<rect x="38" y="${y.toFixed(1)}" width="824" height="29.3" fill="${fill}" fill-opacity=".35" />
-        <path d="M38 ${y.toFixed(1)}h824${crossgrain}" fill="none" stroke="${dark ? '#77917c' : '#ae7d51'}" stroke-opacity=".16" stroke-width=".8" />`;
+      return `<rect x="0" y="${y}" width="${length}" height="${roundMeters(strip)}" fill="${fill}" fill-opacity=".35" />
+        <path d="M0 ${y}h${length}${crossgrain}" fill="none" stroke="${dark ? '#77917c' : '#ae7d51'}" stroke-opacity=".16" stroke-width=".024" />`;
     }).join('');
 
     return `
-      <rect width="900" height="560" fill="${dark ? '#213833' : '#dbb285'}" />
-      <rect x="13" y="12" width="874" height="536" rx="9" fill="${dark ? '#29423a' : '#e6c397'}" stroke="${dark ? '#40594a' : '#bf956b'}" stroke-width=".6" />
-      <rect x="38" y="31" width="824" height="498" fill="${dark ? '#2b473e' : '#e7bd8c'}" />
+      <rect x="${left}" y="${top}" width="${outerWidth}" height="${outerHeight}" fill="${dark ? '#213833' : '#dbb285'}" />
+      <rect x="${left + .16}" y="${top + .16}" width="${roundMeters(outerWidth - .32)}" height="${roundMeters(outerHeight - .32)}" rx=".23" fill="${dark ? '#29423a' : '#e6c397'}" stroke="${dark ? '#40594a' : '#bf956b'}" stroke-width=".02" />
+      <rect data-court-field="" x="0" y="0" width="${length}" height="${fieldWidth}" fill="${dark ? '#2b473e' : '#e7bd8c'}" />
       ${boards}
-      <g fill="none" stroke="${palette.line}" stroke-width="2.7" stroke-linejoin="round" stroke-linecap="round">
-        <rect x="38" y="31" width="824" height="498" />
-        ${full
-          ? `<g>${fullEndLines(dark)}</g>
-            <g transform="${mirrorCourt}">${fullEndLines(dark)}</g>
-            <path d="M450 31V529" /><circle data-court-line="center" cx="450" cy="280" r="55" />`
-          : `<g ${direction === 'left' ? `transform="${mirrorCourt}"` : ''}>
-              ${halfLines(dark)}<path d="M38 225A55 55 0 0 1 38 335" />
-            </g>`}
+      <g fill="none" stroke="${palette.line}" stroke-width="${lineWidth}">
+        ${full ? `<rect data-court-line="boundary" x="${edgeTop}" y="${edgeTop}" width="${length + lineWidth}" height="${fieldWidth + lineWidth}" />`
+          : `<path data-court-line="boundary" d="M${midline} ${edgeTop}H${baseline}V${edgeBottom}H${midline}" />`}
+        <line data-court-line="midline" x1="${midline}" y1="${-lineWidth}" x2="${midline}" y2="${fieldWidth + lineWidth}" />
+        ${full ? `<circle data-court-line="center" cx="${midline}" cy="${centerY}" r="${circleRadius}" />`
+          : `<path data-court-line="center" d="${arcEnds(midline, circleRadius)} ${hoops.left ? 0 : 1} ${midline} ${roundMeters(centerY + circleRadius)}" />`}
+        ${hoops.left ? `<g data-court-end="left">${endLines(dark)}</g>` : ''}
+        ${hoops.right ? `<g data-court-end="right" transform="translate(${length} 0) scale(-1 1)">${endLines(dark)}</g>` : ''}
       </g>`;
   }
 
-  function separateTokens(players) {
-    const extents = [width, height];
-    const constrain = (value, axis) => Math.max(27, Math.min(extents[axis] - 27, value));
+  function separateTokens(players, drawing) {
+    const { min, max, project, fieldLength, fieldBreadth } = drawing;
+    const constrain = (value, axis) => Math.max(min[axis] + 38, Math.min(max[axis] - 38, value));
     const nudge = (token, delta, sign) => token.drawn.map((value, axis) => {
       const moved = constrain(value + sign * delta[axis], axis);
       if (token.edge?.axis !== axis) return moved;
@@ -138,8 +194,8 @@
       return edge.line + edge.inward * Math.max(33, (moved - edge.line) * edge.inward);
     });
     const tokens = players.filter(player => player.placed !== false && /^[od][1-5]$/.test(player.id)).map(player => {
-      const at = px([player.x, player.y]);
-      const edge = inboundEdge(player.inbound, at);
+      const at = project([player.x, player.y]);
+      const edge = inboundEdge(player.inbound, at, fieldLength, fieldBreadth);
       const drawn = at.map(constrain);
       if (edge) drawn[edge.axis] = edge.line + edge.inward * 33;
       return { ...player, at, drawn, edge, radius: 19.5 };
@@ -178,14 +234,14 @@
     return tokens;
   }
 
-  function inboundEdge(kind, [x, y]) {
+  function inboundEdge(kind, [x, y], length, breadth) {
     if (kind === 'baseline') {
-      if (x < boundary.left) return { axis: 0, line: boundary.left, inward: 1 };
-      if (x > boundary.right) return { axis: 0, line: boundary.right, inward: -1 };
+      if (x < 0) return { axis: 0, line: 0, inward: 1 };
+      if (x > length) return { axis: 0, line: length, inward: -1 };
     }
     if (kind === 'sideline') {
-      if (y < boundary.top) return { axis: 1, line: boundary.top, inward: 1 };
-      if (y > boundary.bottom) return { axis: 1, line: boundary.bottom, inward: -1 };
+      if (y < 0) return { axis: 1, line: 0, inward: 1 };
+      if (y > breadth) return { axis: 1, line: breadth, inward: -1 };
     }
     return null;
   }
@@ -205,7 +261,7 @@
     const candidate = (options.candidates ?? frame.candidates ?? []).includes(id);
     const tether = !edge && distance(at, drawn) > 2.5
       ? `<path d="M${point(at)}L${point(drawn)}" stroke="${fill}" stroke-width="2" opacity=".8" />` : '';
-    return `${tether}<g transform="translate(${point(drawn)})" data-player="${id}">
+    return `${tether}<g transform="translate(${point(drawn)})" data-player="${id}" data-anchor="${meterPoint(at)}"${held ? ' data-court-holder=""' : ''}>
       ${held ? outline(id, radius + 6, 'none', '#8e5821', 7)
         + outline(id, radius + 6, 'none', palette.gold, 4.5) : ''}
       ${selected ? outline(id, radius + (held ? 13 : 8), 'none', '#fff7e8', 4.7)
@@ -221,7 +277,7 @@
   function inboundMarker({ id, at, drawn, edge }, palette) {
     if (!edge) return '';
     const fill = id[0] === 'o' ? palette.offense : palette.defense;
-    return `<g data-inbound-anchor="${id}" data-anchor="${point(at)}" pointer-events="none" fill="none">
+    return `<g data-inbound-anchor="${id}" data-anchor="${meterPoint(at)}" pointer-events="none" fill="none">
       <path d="M${point(at)}L${point(drawn)}" stroke="${fill}" stroke-width="2.6" stroke-dasharray="5 4" />
       <circle cx="${at[0]}" cy="${at[1]}" r="6" fill="${fill}" stroke="${palette.tokenStroke}" stroke-width="2.7" />
     </g>`;
@@ -280,6 +336,45 @@
     };
   };
 
+  const basketAnchor = kind => kind === 'rebound' ? 'start' : ['shot', 'pullup'].includes(kind) ? 'end' : null;
+  const sameCoordinate = (a, b) => Math.abs(a - b) < 1e-7;
+  const automaticControl = ([start, end]) => [(start[0] + end[0]) / 2, Math.min(start[1], end[1]) - 8.6];
+
+  PL.courtGoal = (action, { court = 'half', direction = 'right' } = {}) => {
+    const anchor = basketAnchor(normalizedKind(action.kind));
+    if (!anchor || action.goal === 'fixed' || action.anchors?.[anchor] === 'fixed') return 'fixed';
+    if (['default', 'left', 'right'].includes(action.goal)) return action.goal;
+    const endpoint = anchor === 'start' ? action.points?.[0] : action.at || action.points?.at(-1);
+    if (!isPoint(endpoint)) return 'fixed';
+    const [x, y] = endpoint;
+    const roundedRight = court === 'full' ? [90.67] : [85.55, 85.56];
+    if (sameCoordinate(y, 50)) {
+      for (const side of ['left', 'right']) {
+        const rounded = side === 'left' ? roundedRight.map(value => 100 - value) : roundedRight;
+        const known = [PL.hoop(court, side)[0], PL.fibaHoop(court, side)[0], ...rounded];
+        if (known.some(value => sameCoordinate(x, value))) return court !== 'full' || side === direction ? 'default' : side;
+      }
+    }
+    return action.anchors?.[anchor] === 'basket' ? 'default' : 'fixed';
+  };
+
+  PL.resolveCourtAction = (action, { court = 'half', direction = 'right' } = {}) => {
+    if (!action.points?.length) return action;
+    const goal = PL.courtGoal(action, { court, direction });
+    if (goal === 'fixed') return action;
+    const anchor = basketAnchor(normalizedKind(action.kind));
+    const basket = PL.fibaHoop(court, court !== 'full' || goal === 'default' ? direction : goal);
+    const points = action.points.slice();
+    points[anchor === 'start' ? 0 : points.length - 1] = basket;
+    const resolved = { ...action, points };
+    if (anchor === 'end' && action.at) resolved.at = basket;
+    if (points.length === 2 && (action.anchors?.curve === 'automatic' ||
+      (!action.anchors?.curve && isPoint(action.control) && distance(action.control, automaticControl(action.points)) < .025))) {
+      resolved.control = automaticControl(points);
+    }
+    return resolved;
+  };
+
   function sampledCurve(start, control, end) {
     return Array.from({ length: 32 }, (_, i) => {
       const t = i / 31;
@@ -287,16 +382,36 @@
     });
   }
 
-  function routeGeometry(action) {
+  function routeGeometry(action, project = px) {
     const kind = normalizedKind(action.kind);
-    const points = (action.points || []).filter(p => Array.isArray(p) && p.length === 2).map(px);
-    const at = action.at ? px(action.at) : points.at(-1);
+    const source = (action.points || []).filter(p => Array.isArray(p) && p.length === 2);
+    const endpoint = action.at || source.at(-1);
+    const points = source.map(project);
+    const at = endpoint && project(endpoint);
     const arc = ['shot', 'pullup', 'rebound'].includes(kind) || ballEventKinds.has(kind) && !!action.control;
-    const control = arc && points.length === 2
-      ? action.control ? px(action.control) : [mix(points[0], at, .5)[0], Math.min(points[0][1], at[1]) - 48]
-      : null;
+    let control = null;
+    if (arc && source.length === 2) {
+      if (action.control) control = project(action.control);
+      else {
+        const [first, last] = [px(source[0]), px(endpoint)];
+        control = project(pct([mix(first, last, .5)[0], Math.min(first[1], last[1]) - 48]));
+      }
+    }
     const path = control ? sampledCurve(points[0], control, at) : points;
     return { kind, at, arc, path, control };
+  }
+
+  function projectedAngle(value, fieldLength, kind) {
+    const radians = (Number(value) || 0) * Math.PI / 180;
+    const horizontalScale = fieldLength / legacyField.length;
+    const verticalScale = fieldWidth / legacyField.width;
+    if (kind === 'boxout') {
+      // The two brackets together span the local X axis of the old glyph.
+      return Math.atan2(Math.sin(radians) * verticalScale, Math.cos(radians) * horizontalScale) * 180 / Math.PI;
+    }
+    const dx = -Math.sin(radians) * horizontalScale;
+    const dy = Math.cos(radians) * verticalScale;
+    return Math.atan2(-dx, dy) * 180 / Math.PI;
   }
 
   function wallShape(at, angle, palette) {
@@ -304,11 +419,11 @@
       d="M-5-18H5L9 18H-9Z" fill="#f5c16f" stroke="${palette.wall}" stroke-width="2.5" stroke-linejoin="round" />`;
   }
 
-  function visibleWall(at, angle, tokens, palette) {
+  function visibleWall(at, angle, tokens, palette, { min, max }) {
     const radians = angle * Math.PI / 180;
     const across = [Math.cos(radians), Math.sin(radians)];
     const along = [-across[1], across[0]];
-    const clear = ([x, y]) => x >= 22 && x <= width - 22 && y >= 22 && y <= height - 22 &&
+    const clear = ([x, y]) => x >= min[0] + 22 && x <= max[0] - 22 && y >= min[1] + 22 && y <= max[1] - 22 &&
       tokens.every(({ drawn, radius }) => {
         const [dx, dy] = [drawn[0] - x, drawn[1] - y];
         const tangent = dx * along[0] + dy * along[1];
@@ -322,28 +437,28 @@
     const display = [28, 36, 44, 52, 62, 74].flatMap(length =>
       vectors.map(([x, y]) => [at[0] + x * length, at[1] + y * length])).find(clear);
     if (!display) return null;
-    return { display, svg: `<g data-screen-mark="" data-anchor="${point(at)}" pointer-events="none">
+    return { display, svg: `<g data-screen-mark="" data-anchor="${meterPoint(at)}" pointer-events="none">
       <path d="M${point(at)}L${point(display)}" fill="none" stroke="${palette.wall}" stroke-width="2.4" stroke-dasharray="4 3" />
       ${wallShape(display, angle, palette)}
     </g>` };
   }
 
-  PL.flightOnCourt = (action, fraction) => {
-    const { path, at, control } = routeGeometry(action);
+  PL.flightOnCourt = (action, fraction, courtOptions) => {
+    const { path, at, control } = routeGeometry(courtOptions ? PL.resolveCourtAction(action, courtOptions) : action);
     if (path.length < 2) return null;
     if (control) return pct(mix(mix(path[0], control, fraction), mix(control, at, fraction), fraction));
     const track = makeTrack(path);
     return pct(track.at(track.length * fraction));
   };
 
-  function actionSvg(action, geometry, tokens, palette) {
-    const { kind, at, arc, path } = geometry;
+  function actionSvg(action, geometry, tokens, palette, project) {
+    const { kind, at, arc, path, angle: glyphAngle } = geometry;
     if (!at) return '';
     if (kind === 'screen') {
-      return wallShape(at, Number(action.angle) || 0, palette);
+      return wallShape(at, glyphAngle, palette);
     }
     if (kind === 'boxout') {
-      return `<path transform="translate(${point(at)}) rotate(${Number(action.angle || 0)})"
+      return `<path data-boxout-glyph="" transform="translate(${point(at)}) rotate(${glyphAngle})"
         d="M-20-17Q-34 0-20 17M20-17Q34 0 20 17" stroke="${palette.wall}" stroke-width="4" fill="none" stroke-linecap="round" />`;
     }
     if (path.length < 2) return '';
@@ -390,7 +505,7 @@
       <path d="${command}" stroke="${stroke}" stroke-width="${thickness}" ${style} />
       <polygon points="${point(tip)} ${point(left)} ${point(right)}" fill="${stroke}" />
       ${kind === 'rebound' ? `<circle cx="${at[0]}" cy="${at[1]}" r="${(receiver?.radius || 3) + 6}" fill="none" stroke="${stroke}" stroke-width="2" />` : ''}
-      ${action.after ? `<path d="M${action.after.map(p => point(px(p))).join('L')}" fill="none"
+      ${action.after ? `<path d="M${action.after.map(p => point(project(p))).join('L')}" fill="none"
         stroke="${stroke}" stroke-width="3.6" stroke-dasharray="4 5" stroke-linecap="round" />` : ''}`;
   }
 
@@ -403,18 +518,18 @@
         ${details} visibility="${nearest ? 'hidden' : 'visible'}" />
         <path d="M0 ${-r - 5}L${r + 5} 0 0 ${r + 5} ${-r - 5} 0Z" ${details} />`
       : `<circle cx="0" cy="0" r="${r}" ${details} />`;
-    return `<g data-event-marker="${action.kind}" data-contact="${point(at)}" pointer-events="none"
+    return `<g data-event-marker="${action.kind}" data-contact="${meterPoint(at)}" pointer-events="none"
       transform="translate(${point(at)})">
       <g stroke="${palette.routeHalo}" stroke-width="7">${glyph}</g>
       <g stroke="${action.team === 'defense' ? palette.defenseRoute : palette.offenseRoute}" stroke-width="3.3">${glyph}</g>
     </g>`;
   }
 
-  function noteLeader(tokens, routes, flight) {
+  function noteLeader(tokens, routes, flight, { max, fieldLength }) {
     if (!tokens.length) return '';
-    const edge = height - 9;
-    const focus = routes.at(-1)?.at?.[0] ?? width / 2;
-    const columns = Array.from({ length: 32 }, (_, i) => 51 + i * 25)
+    const edge = max[1] - 9;
+    const focus = routes.at(-1)?.at?.[0] ?? fieldLength / 2;
+    const columns = Array.from({ length: 32 }, (_, i) => (i + 1) * fieldLength / 33)
       .sort((a, b) => Math.abs(a - focus) - Math.abs(b - focus));
     const occupied = tokens.map(({ at, drawn, radius }) => [at, drawn, radius + 9]);
     if (flight) occupied.push([flight, flight, 13]);
@@ -426,7 +541,9 @@
         path.slice(1).forEach((point, i) => occupied.push([path[i], point, 15]));
       }
     }
-    for (const start of [height - 74, height - 51]) {
+    // Retain the legacy search band, projected into the metric overlay.
+    const starts = [height - 74, height - 51].map(y => (y - legacyField.top) * fieldWidth / legacyField.width / drawingUnit);
+    for (const start of starts) {
       const column = columns.find(x => occupied.every(([[ax, ay], [bx, by], margin]) =>
         x < Math.min(ax, bx) - margin || x > Math.max(ax, bx) + margin ||
         start > Math.max(ay, by) + margin || edge < Math.min(ay, by) - margin));
@@ -440,11 +557,22 @@
     return '';
   }
 
-  PL.court = (frame = {}, options = {}) => {
+  PL.court = (frame = {}, options = {}, pixelsPerMeter = 1) => {
     const filter = options.filter ?? 'all';
     const dark = options.theme === 'dark';
     const palette = dark ? nightColors : colors;
-    const tokens = separateTokens(frame.players || []);
+    const court = options.court === 'full' ? 'full' : 'half';
+    const direction = options.direction === 'left' ? 'left' : 'right';
+    const metrics = PL.courtGeometry(court, direction);
+    const { length, width, height, viewBox, aspectRatio } = metrics;
+    const [left, top] = viewBox;
+    const project = oldPoint => projectPoint(oldPoint, length).map(value => value / drawingUnit);
+    const drawing = {
+      project, min: [left, top].map(value => value / drawingUnit),
+      max: [left + width, top + height].map(value => value / drawingUnit),
+      fieldLength: length / drawingUnit, fieldBreadth: fieldWidth / drawingUnit,
+    };
+    const tokens = separateTokens(frame.players || [], drawing);
     const event = PL.transitionEvent(frame);
     const actions = frame.actions || [];
     const routes = (event ? actions.filter(action => !PL.isBallRouteAction(action)) : actions)
@@ -452,47 +580,58 @@
       const structural = normalizedKind(action.kind) === 'screen';
       return filter === 'all' || actionTeam(action) === filter || structural;
     });
-    const routesWithGeometry = routes.map(action => {
-      const geometry = routeGeometry(action);
+    const routesWithGeometry = routes.map(route => {
+      const action = PL.resolveCourtAction(route, { court, direction });
+      const geometry = routeGeometry(action, project);
+      if (geometry.kind === 'screen' || geometry.kind === 'boxout') {
+        geometry.angle = projectedAngle(action.angle, length, geometry.kind);
+      }
       const glyph = geometry.kind === 'screen' && geometry.at
-        ? visibleWall(geometry.at, Number(action.angle) || 0, tokens, palette) : null;
+        ? visibleWall(geometry.at, geometry.angle, tokens, palette, drawing) : null;
       return { action, geometry, glyph };
     });
-    const flight = Array.isArray(frame.flying) ? px(frame.flying) : null;
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"
-      class="pl-court ${html(options.className)}" data-unit-width="${width}" data-unit-height="${height}" role="img"
+    const flight = Array.isArray(frame.flying) ? project(frame.flying) : null;
+    const looseBall = !flight && Array.isArray(frame.looseBall) ? project(frame.looseBall) : null;
+    const ballCenter = (flight || looseBall)?.map(value => value * drawingUnit);
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width * pixelsPerMeter}" height="${height * pixelsPerMeter}" viewBox="${viewBox.join(' ')}"
+      class="pl-court ${html(options.className)}" data-court-type="${court}" data-court-ratio="${aspectRatio}" style="--court-ratio:${aspectRatio}"
+      data-unit-width="${width}" data-unit-height="${height}" role="img"
       ${frame.eventPhase ? `data-event-phase="${html(frame.eventPhase)}"` : ''}
       aria-label="${html(options.label || '篮球战术球场，进攻和防守各 1 至 5 号')}">
-      <g pointer-events="none">${floor(options.court === 'full', options.direction, dark, palette)}</g>
-      <g pointer-events="none">${routesWithGeometry.map(({ action, geometry, glyph }) =>
-        `<g data-action-kind="${html(geometry.kind)}" data-action-team="${html(actionTeam(action))}" data-action-player="${html(action.player)}"${glyph ? ' visibility="hidden"' : ''}>${actionSvg(action, geometry, tokens, palette)}</g>`).join('')}
-        ${routesWithGeometry.map(({ glyph }) => glyph?.svg || '').join('')}
-        ${options.notes ? noteLeader(tokens, routesWithGeometry.map(({ geometry, glyph }) =>
-          glyph ? { ...geometry, at: glyph.display } : geometry), flight) : ''}
+      <g pointer-events="none">${floor(metrics, dark, palette)}</g>
+      <g transform="scale(${drawingUnit})">
+        <g pointer-events="none">${routesWithGeometry.map(({ action, geometry, glyph }) => {
+          const { at, path, control } = geometry;
+          const points = at ? ` data-anchor="${meterPoint(at)}" data-action-end="${meterPoint(at)}"` : '';
+          const start = path.length ? ` data-action-start="${meterPoint(path[0])}"` : '';
+          const arc = control ? ` data-action-control="${meterPoint(control)}"` : '';
+          return `<g data-action-kind="${html(geometry.kind)}" data-action-team="${html(actionTeam(action))}" data-action-player="${html(action.player)}"${points}${start}${arc}${glyph ? ' visibility="hidden"' : ''}>${actionSvg(action, geometry, tokens, palette, project)}</g>`;
+        }).join('')}
+          ${routesWithGeometry.map(({ glyph }) => glyph?.svg || '').join('')}
+          ${options.notes ? noteLeader(tokens, routesWithGeometry.map(({ geometry, glyph }) =>
+            glyph ? { ...geometry, at: glyph.display } : geometry), flight || looseBall, drawing) : ''}
+        </g>
+        ${tokens.map(token => inboundMarker(token, palette)).join('')}
+        ${tokens.map(token => tokenSvg(token, frame, options, palette)).join('')}
+        ${routesWithGeometry.filter(({ geometry }) => ballEventKinds.has(geometry.kind) && geometry.at)
+          .map(({ action, geometry }) => eventMarker(geometry.at, action, tokens, palette)).join('')}
       </g>
-      ${tokens.map(token => inboundMarker(token, palette)).join('')}
-      ${tokens.map(token => tokenSvg(token, frame, options, palette)).join('')}
-      ${routesWithGeometry.filter(({ geometry }) => ballEventKinds.has(geometry.kind) && geometry.at)
-        .map(({ action, geometry }) => eventMarker(geometry.at, action, tokens, palette)).join('')}
-      ${options.showBall && flight ? `<circle cx="${flight[0]}" cy="${flight[1]}" r="7" fill="#ffd173" stroke="#844228" stroke-width="2" />` : ''}
+      ${options.showBall && ballCenter ? `<circle ${flight ? 'data-court-ball' : 'data-court-loose-ball'}="" cx="${ballCenter[0]}" cy="${ballCenter[1]}" r=".21" fill="#ffd173" stroke="#844228" stroke-width=".06" />` : ''}
     </svg>`;
   };
 
-  PL.hoop = (court = 'half', direction = 'right') => {
-    const rim = court === 'full' ? width - fullLeftRimX : halfRightRimX;
-    return pct([direction === 'left' ? width - rim : rim, height / 2]);
-  };
-
   PL.courtPng = async (frame, options = {}) => {
-    const svg = new Blob([PL.court(frame, options)], { type: 'image/svg+xml;charset=utf-8' });
+    const pixelsPerMeter = 60;
+    const { width, height } = PL.courtGeometry(options.court, options.direction);
+    const svg = new Blob([PL.court(frame, { ...options, notes: false }, pixelsPerMeter)], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(svg);
     try {
       const img = new Image();
       img.src = url;
       await img.decode();
       const canvas = document.createElement('canvas');
-      canvas.width = width * 2;
-      canvas.height = height * 2;
+      canvas.width = Math.round(width * pixelsPerMeter);
+      canvas.height = Math.round(height * pixelsPerMeter);
       canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
       return await new Promise((resolve, reject) => {
         canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('图片生成失败')), 'image/png');

@@ -13,9 +13,11 @@
   const flightKinds = new Set(['pass', 'shot', 'pullup', 'rebound']);
   const routeKinds = new Set(['run', 'dribble', 'defend', 'over', 'under', 'roll', 'pop', 'stepback', 'baseline']);
   const shotKinds = new Set(['shot','pullup','rebound']);
+  const basketField = (kind) => kind==='rebound'?'start':'end';
   const eventKinds = {interception:'抢断',block:'封盖'};
   const samePoint = (a,b) => !!a && !!b && Math.hypot(a[0]-b[0],a[1]-b[1])<0.025;
   const sameData = (a,b) => JSON.stringify(a)===JSON.stringify(b);
+  const limitPoint = (point, limit=104) => point.map((value)=>Math.max(100-limit,Math.min(limit,value)));
   const specialEvent = (frame) => frame?.ballEvent?.points?.length>=2 &&
     Object.hasOwn(eventKinds,frame.ballEvent.kind) ? frame.ballEvent : null;
   const eventBall = (event) => event.result==='possession' ? event.receiver || event.target : null;
@@ -98,9 +100,7 @@
     saved.scenarios?.forEach((scenario)=>{scenario.frames=calculate(scenario.frames);});
     return saved;
   }
-  function shortCourt(type) {
-    return `<svg viewBox="0 0 150 70" fill="none" stroke="#8b6d4f" stroke-width="1.1" aria-hidden="true"><rect fill="#ead6b4" stroke="none" width="150" height="70" rx="4"/><rect x="6" y="6" width="138" height="58" rx="2"/><path d="M143 26h-25v18h25m-5-12v7m-26-18a22 22 0 0 0 0 28"/>${type==='full'?'<path d="M75 6v58M7 26h25v18H7m5-12v7m26-18a22 22 0 0 1 0 28"/><circle cx="75" cy="35" r="8"/>':'<path d="M7 27a9 9 0 0 1 0 16"/>'}</svg>`;
-  }
+  const shortCourt = (court,direction='right') => PL.court({}, {court,direction,label:`${court==='full'?'全场':'半场'}球场示意`});
   function renderEditor(root, route) {
     const original = route.resumePlay || (route.id && route.id!=='new' ? PL.getDraft(route.id) : null);
     const setup = !original;
@@ -221,9 +221,7 @@
       return [(start[0]+end[0])/2, Math.min(start[1],end[1])-8.6];
     }
     function basketMode(action, court=play.court, direction=play.direction) {
-      if (action.goal) return action.goal;
-      const endpoint=action.kind==='rebound'?action.points?.[0]:action.points?.at(-1);
-      return samePoint(endpoint,PL.hoop(court,direction))?'default':'fixed';
+      return PL.courtGoal(action,{court,direction});
     }
     function anchorsFor(action, frame, previous, court=play.court, direction=play.direction) {
       const {kind,player,target,points=[]}=action;
@@ -256,21 +254,22 @@
       }
       return {...bound,...action.anchors};
     }
-    function actionGeometry(action, frame, previous, anchors=anchorsFor(action,frame,previous)) {
+    function actionGeometry(action, frame, previous, anchors=anchorsFor(action,frame,previous), bindBasket=false) {
       const points=(action.points||[]).slice();
       if (!points.length) return action;
-      const goal=action.goal || basketMode(action);
       const locations={
         arrival:coordinates(frame,action.player),
         departure:coordinates(previous,action.player) || coordinates(frame,action.player),
-        receiver:coordinates(frame,action.target),
-        basket:PL.hoop(play.court,['left','right'].includes(goal)?goal:play.direction)
+        receiver:coordinates(frame,action.target)
       };
       points[0]=locations[anchors.start] || points[0];
       points[points.length-1]=locations[anchors.end] || points.at(-1);
-      const control=anchors.curve==='automatic' && points.length===2 ? ballisticCurve(points[0],points[1]) : action.control;
-      const result={...action,points};
-      if (action.at && anchors.end!=='fixed') result.at=points.at(-1);
+      const bound=bindBasket?PL.resolveCourtAction({...action,points,anchors},{court:play.court,direction:play.direction}):{...action,points};
+      const control=anchors.curve==='automatic' && bound.points.length===2 &&
+        (!samePoint(points[0],action.points[0]) || !samePoint(points.at(-1),action.points.at(-1)))
+        ? ballisticCurve(bound.points[0],bound.points[1]) : bound.control;
+      const result={...bound};
+      if (action.at && anchors.end!=='fixed') result.at=bound.points.at(-1);
       if (control) result.control=control;
       return result;
     }
@@ -542,15 +541,18 @@
       const position=coordinates(current(),player);
       if (!position || !isPlaced(player)) return null;
       const origin=coordinates(prior(),player) || position;
-      const basket=PL.hoop(play.court,['left','right'].includes(goal)?goal:play.direction);
       const base={kind,team:player[0]==='o'?'offense':'defense',player,points:[origin,...waypoints,position]};
       if (kind==='pass') {
         if (!destination || !isPlaced(destination) || destination===player || destination[0]!==player[0]) return null;
         return {...base,target:destination,points:[position,coordinates(current(),destination)],label:`${nameOf(player)}传球，${nameOf(destination)}接球。`};
       }
-      if (kind==='shot' || kind==='pullup') return {...base,goal:goal || 'default',points:[position,basket],control:ballisticCurve(position,basket),label:`${nameOf(player)}${kind==='pullup'?'干拔出手':'出手投篮'}。`};
+      if (shotKinds.has(kind)) {
+        const basket=PL.fibaHoop(play.court,play.court==='full'&&['left','right'].includes(goal)?goal:play.direction);
+        const points=kind==='rebound'?[basket,position]:[position,basket];
+        const detail=kind==='rebound'?'抢下篮板并获得球权':kind==='pullup'?'干拔出手':'出手投篮';
+        return {...base,goal:goal || 'default',points,control:ballisticCurve(...points),label:`${nameOf(player)}${detail}。`};
+      }
       if (kind==='boxout') return {...base,points:[position],label:`${nameOf(player)}在当前站位卡位。`};
-      if (kind==='rebound') return {...base,goal:goal || 'default',points:[basket,position],control:ballisticCurve(basket,position),label:`${nameOf(player)}抢下篮板并获得球权。`};
       let label=`${nameOf(player)}${actions[kind]}${landing?'到'+landing:''}。`;
       if (kind==='over') label=`${nameOf(player)}从持球侧挤过掩护。`;
       if (kind==='under') label=`${nameOf(player)}从靠篮侧绕过掩护。`;
@@ -581,15 +583,15 @@
       const {kind,player,target,waypoints,landing,goal,source,geometry}=composer;
       const built=buildAction(kind,player,target,waypoints,landing,goal);
       if (!built) return null;
+      const basketChanged=source?.kind===kind && shotKinds.has(kind) && goal!==basketMode(source);
       if (source?.kind===kind) {
         const rolesChanged=player!==source.player || target!==(source.target || '');
-        const basketChanged=shotKinds.has(kind) && goal!==basketMode(source);
         const pathChanged=!sameData(waypoints,(source.points || []).slice(1,-1));
         const landingChanged=landing!==(source.landing || '');
         if (!rolesChanged && !basketChanged && !pathChanged && !landingChanged && !Object.keys(geometry).length) return source;
         const anchors=anchorsFor(source,current(),prior());
         if (target!==(source.target || '') && kind==='pass') anchors.end='receiver';
-        if (basketChanged) anchors[kind==='rebound'?'start':'end']=goal==='fixed'?'fixed':'basket';
+        if (basketChanged) anchors[basketField(kind)]=goal==='fixed'?'fixed':'basket';
         Object.assign(built,{
           ...source,
           ...built,
@@ -609,10 +611,11 @@
         if (!value) return null;
         if (field==='curve') built.control=value;
         else built.points[field==='start'?0:built.points.length-1]=value;
+        if (field==='end' && built.at) built.at=value;
         built.anchors[field]='fixed';
-        if (shotKinds.has(kind) && field===(kind==='rebound'?'start':'end')) built.goal='fixed';
+        if (shotKinds.has(kind) && field===basketField(kind)) built.goal='fixed';
       }
-      return actionGeometry(built,current(),prior(),built.anchors);
+      return actionGeometry(built,current(),prior(),built.anchors,basketChanged);
     }
     function routeSuggestion() {
       if (!['run','defend'].includes(composer.kind) || !composer.waypoints.length) return null;
@@ -901,6 +904,10 @@
     function courtFor(frame, extras={}) {
       return PL.court(frame,{court:play.court,direction:play.direction,showBall:true,...extras});
     }
+    function pickPointButton(label,key) {
+      const choosing=composer.pickPoint===key;
+      return `<button type="button" class="ed-button${active(choosing)}" data-ed="pick-point:${key}" aria-pressed="${choosing}" aria-label="在画板选择${label}">${choosing?'取消选点':'在画板选点'}</button>`;
+    }
     function roster() {
       const teams=[['进攻',offense],['防守',defense]];
       const tools=[['move','选择／移动','move'],['ball','设持球','ball'],['screen','挡拆','screen'],
@@ -918,11 +925,12 @@
           contact:event.contact,end:1};
         const end={...frame,duration:1,ball:eventBall(event),ballEvent:event,ballAction:null,
           actions:frame.actions.filter(({kind})=>!flightKinds.has(kind))};
-        visualFrame=PL.makeTimeline({timeMode:'duration'},[prior(),end]).at(times[composer.preview]).frame;
+        visualFrame=PL.makeTimeline({timeMode:'duration',court:play.court,direction:play.direction},[prior(),end]).at(times[composer.preview]).frame;
       }
       const count=frame.players.filter((p)=>p.placed!==false).length;
-      const hint=activeTool==='ball'?'点击球员设置球权。':composer?.draw?'点击球场补画经过点，完成后在右侧确认。':activeTool==='screen'&&pending?.type==='screen'?'点击球场候选或使用右侧名单。':count<10?'从名单拖入球员，或选中后点击球场放置。':'拖动球员调整站位。';
-      return `<section class="ed-stage" aria-label="战术画板"><div class="ed-panel"><div class="ed-stage-head"><div class="ed-frame-current"><b class="ed-frame-index">第 ${index+1} 帧</b><span>${esc(textOf(frame))}</span></div><div class="ed-hstack">${button('半场','court:half',{active:play.court==='half'})}${button('全场','court:full',{active:play.court==='full'})}<span class="ed-split"></span>${iconButton('撤销','undo','undo',!historyStack.length)}${iconButton('重做','redo','redo',!futureHistory.length)}</div></div><div class="ed-court" data-tool="${composer?.draw?'route':activeTool}" tabindex="0" aria-label="球场。可选中球员后按 Enter 使用默认站位">${courtFor(visualFrame,{selected,candidates:pending?.type==='screen'?pending.options:[]})}</div><div class="ed-stage-foot"><span>${hint}</span>${play.court==='full'?`<label class="ed-direction">进攻篮筐 <select data-field="direction" aria-label="进攻篮筐"><option value="right"${play.direction!=='left'?' selected':''}>右端</option><option value="left"${play.direction==='left'?' selected':''}>左端</option></select></label>`:`<span>朝 ${play.direction==='left'?'左':'右'} 篮进攻</span>`}</div></div><div class="ed-offcourt"><div class="ed-branch-controls"><span class="ed-subtle">防守情景</span>${play.scenarios?.length?`<select aria-label="防守情景" data-field="scenario">${play.scenarios.map((item)=>`<option value="${esc(item.id)}"${item.id===scenario?' selected':''}>${esc(item.name)}</option>`).join('')}</select>`:'<span class="ed-subtle">主情景</span>'}</div>${button('新增防守情景','branch',{icon:'branch'})}</div></section>`;
+      const placing=!!(composer?.draw || composer?.pickPoint);
+      const hint=composer?.pickPoint?'点击球场设置所选坐标。':activeTool==='ball'?'点击球员设置球权。':composer?.draw?'点击球场补画经过点，完成后在动作面板确认。':activeTool==='screen'&&pending?.type==='screen'?'点击球场候选或使用动作面板名单。':count<10?'从名单拖入球员，或选中后点击球场放置。':'拖动球员调整站位。';
+      return `<section class="ed-stage" aria-label="战术画板"><div class="ed-panel"><div class="ed-stage-head"><div class="ed-frame-current"><b class="ed-frame-index">第 ${index+1} 帧</b><span>${esc(textOf(frame))}</span></div><div class="ed-hstack">${button('半场','court:half',{active:play.court==='half'})}${button('全场','court:full',{active:play.court==='full'})}<span class="ed-split"></span>${iconButton('撤销','undo','undo',!historyStack.length)}${iconButton('重做','redo','redo',!futureHistory.length)}</div></div><div class="ed-court" data-tool="${placing?'point':activeTool}" tabindex="0" aria-label="球场。可选中球员后按 Enter 使用默认站位">${courtFor(visualFrame,{selected,candidates:pending?.type==='screen'?pending.options:[]})}</div><div class="ed-stage-foot"><span>${hint}</span>${play.court==='full'?`<label class="ed-direction">进攻篮筐 <select data-field="direction" aria-label="进攻篮筐"><option value="right"${play.direction!=='left'?' selected':''}>右端</option><option value="left"${play.direction==='left'?' selected':''}>左端</option></select></label>`:`<span>朝 ${play.direction==='left'?'左':'右'} 篮进攻</span>`}</div></div><div class="ed-offcourt"><div class="ed-branch-controls"><span class="ed-subtle">防守情景</span>${play.scenarios?.length?`<select aria-label="防守情景" data-field="scenario">${play.scenarios.map((item)=>`<option value="${esc(item.id)}"${item.id===scenario?' selected':''}>${esc(item.name)}</option>`).join('')}</select>`:'<span class="ed-subtle">主情景</span>'}</div>${button('新增防守情景','branch',{icon:'branch'})}</div></section>`;
     }
     function participant(id,role) {
       return id?`<div class="ed-participant">${token(id)}<span>${nameOf(id)}</span><small>${role}</small></div>`:'';
@@ -942,18 +950,19 @@
     }
     function composeCard() {
       const {kind,player,target,landing,draw,preview:showPreview,goal,source,geometry}=composer;
+      const displayedGoal=geometry[basketField(kind)]!==undefined?'fixed':goal;
       const canPaint=!['pass','shot','pullup','boxout','rebound'].includes(kind);
       const kinds=activeTool==='pass'?['pass','shot','pullup']:['run','dribble','defend','over','under','roll','pop','stepback','baseline','boxout','rebound'];
       const recommendation=routeSuggestion();
       const valid=!!composedAction();
       const displayed=source?.kind===kind?source:buildAction(kind,player,target,composer.waypoints,landing,goal);
-      const geometryLabel=(label,key,point)=>`<label class="ed-field">${label}<input data-field="action-fixed-${key}" data-original="${esc(pointText(point))}" value="${esc(geometry[key]??pointText(point))}" inputmode="text" placeholder="x,y"></label>`;
-      const locationFields=displayed?.points?.length>1?`<details class="ed-geometry-details"${Object.keys(geometry).length?' open':''}><summary>起点、终点与曲线</summary>${geometryLabel('起点 x,y','start',displayed.points[0])}${geometryLabel('终点 x,y','end',displayed.points.at(-1))}${shotKinds.has(kind)?geometryLabel('曲线控制点 x,y','curve',displayed.control):''}</details>`:'';
+      const geometryLabel=(label,key,point)=>`<div class="ed-point-field"><label class="ed-field">${label} x,y<input data-field="action-fixed-${key}" data-original="${esc(pointText(point))}" value="${esc(geometry[key]??pointText(point))}" inputmode="text" placeholder="x,y"></label>${pickPointButton(label,key)}</div>`;
+      const locationFields=displayed?.points?.length>1?`<details class="ed-geometry-details"${Object.keys(geometry).length || composer.pickPoint?' open':''}><summary>起点、终点与曲线</summary>${geometryLabel('起点','start',displayed.points[0])}${geometryLabel('终点','end',displayed.points.at(-1))}${shotKinds.has(kind)?geometryLabel('曲线控制点','curve',displayed.control):''}</details>`:'';
       return `<div class="ed-action-card"><strong>${composer.actionIndex!==null?'修改动作':'标注动作'}</strong>
         <label class="ed-field">动作<select data-field="action-kind">${kinds.map((id)=>`<option value="${id}"${kind===id?' selected':''}>${actions[id]}</option>`).join('')}</select></label>
         <label class="ed-field">${kind==='pass'?'出球人':'执行球员'}<select data-field="action-player">${playerOptions(ids.filter(isPlaced),player)}</select></label>
         ${kind==='pass'?`<label class="ed-field">接球人<select data-field="action-target">${playerOptions(ids.filter((id)=>isPlaced(id) && player && id!==player && id[0]===player[0]),target)}</select></label>`:''}
-        ${shotKinds.has(kind) && play.court==='full'?`<label class="ed-field">动作篮筐<select data-field="action-goal">${[['default','默认进攻篮筐'],['left','固定左端'],['right','固定右端'],['fixed','固定坐标']].filter(([id])=>id!=='fixed' || goal==='fixed').map(([id,label])=>`<option value="${id}"${goal===id?' selected':''}>${label}</option>`).join('')}</select></label>`:''}
+        ${shotKinds.has(kind) && play.court==='full'?`<label class="ed-field">动作篮筐<select data-field="action-goal">${[['default','默认进攻篮筐'],['left','固定左端'],['right','固定右端'],['fixed','固定坐标']].map(([id,label])=>`<option value="${id}"${displayedGoal===id?' selected':''}${id==='fixed' && displayedGoal!==id?' hidden':''}>${label}</option>`).join('')}</select></label>`:''}
         ${['roll','pop'].includes(kind)?`<label class="ed-field">落点说明<select data-field="action-landing"><option value="">使用场上站位</option>${(kind==='roll'?['高位','低位','禁区','篮下']:['外线','底角','侧翼']).map((item)=>`<option${landing===item?' selected':''}>${item}</option>`).join('')}</select></label>`:''}
         ${canPaint?`<div class="ed-hstack">${button(draw?'完成途经点':'补画途经点','action-draw',{active:draw,disabled:!player})}${composer.waypoints.length?button('清空途经点','action-clear'):''}</div>`:''}
         ${recommendation?`<div class="ed-route-suggestion"><span>路线经过短墙的${recommendation==='under'?'靠篮侧':'持球侧'}。</span>${button(`使用「${actions[recommendation]}」`,`suggest-route:${recommendation}`)}</div>`:''}
@@ -963,6 +972,7 @@
     function eventCard() {
       const {kind,from,target,result,receiver,intendedTarget,preview,source}=composer;
       const field=(label,name,mode='text')=>`<label class="ed-field">${label}<input data-field="event-${name}" inputmode="${mode}" value="${esc(composer[name])}" spellcheck="false"></label>`;
+      const pointField=(label,name)=>`<div class="ed-point-field">${field(`${label} x,y`,name)}${pickPointButton(label,name)}</div>`;
       const valid=!!eventDetails();
       const opponents=ids.filter((id)=>isPlaced(id) && (!from || id[0]!==from[0]));
       const teammates=ids.filter((id)=>isPlaced(id) && from && id!==from && id[0]===from[0]);
@@ -973,11 +983,12 @@
         <label class="ed-field">${kind==='block'?'出手人':'出球人'}<select data-field="event-from">${playerOptions(ids.filter(isPlaced),from)}</select></label>
         <label class="ed-field">${kind==='block'?'封盖人':'抢断人'}<select data-field="event-target">${playerOptions(opponents,target)}</select></label>
         ${kind==='interception'?`<label class="ed-field">原拟接球人（可选）<select data-field="event-intendedTarget">${playerOptions(teammates,intendedTarget)}</select></label>`:''}
-        <div class="ed-field-grid">${field('放球点 x,y','origin')}${field('接触点 x,y','impact')}${field('放球时点 %','release','decimal')}${field('接触时点 %','contact','decimal')}</div>
+        ${pointField('放球点','origin')}${pointField('接触点','impact')}
+        <div class="ed-field-grid">${field('放球时点 %','release','decimal')}${field('接触时点 %','contact','decimal')}</div>
         <label class="ed-field">接触结果<select data-field="event-result">${options.filter(([id])=>kind==='block'||id==='possession').map(([id,label])=>`<option value="${id}"${id===result?' selected':''}>${label}</option>`).join('')}</select></label>
         ${kind==='block' && result==='possession'?`<label class="ed-field">接管球员（默认封盖人）<select data-field="event-receiver">${playerOptions(ids.filter(isPlaced),receiver)}</select></label>`:''}
-        <details class="ed-geometry-details"${composer.route || composer.control || composer.after?' open':''}><summary>球路经过点与偏转</summary>
-          ${field('经过点，以分号分隔','route')}${field('曲线控制点 x,y（可选）','control')}${kind==='block' && result==='loose'?field('接触后经过点，以分号分隔','after'):''}</details>
+        <details class="ed-geometry-details"${composer.route || composer.control || composer.after || composer.pickPoint==='control'?' open':''}><summary>球路经过点与偏转</summary>
+          ${field('经过点，以分号分隔','route')}${pointField('曲线控制点','control')}${kind==='block' && result==='loose'?field('接触后经过点，以分号分隔','after'):''}</details>
         <p class="ed-subtle" data-ui="event-guidance">${esc(guidance || (valid?'':'请核对两队角色、坐标及放球和接触时点。'))}</p>
         <div class="ed-hstack">${[['release','放球前'],['flight','飞行中'],['contact','接触时'],['end','帧末']].map(([id,label])=>button(label,`event-preview:${id}`,{active:preview===id,disabled:!valid})).join('')}</div>
         <div class="ed-hstack">${button(recordedFlight(current())?'替换为该球事件':'确认球事件','confirm-event',{primary:true,disabled:!valid})}${button('取消','cancel-action')}</div></div>`;
@@ -1067,13 +1078,31 @@
         [...root.querySelectorAll('[data-field]')].find((item)=>item.dataset.field===focusField)?.focus({preventScroll:true});
       }
     }
-    function stagePoint(event) {
+    function stagePoint(event, onCanvas=false) {
       const svg=root.querySelector('.ed-court svg');
       const matrix=svg?.getScreenCTM();
       if (!matrix) return null;
       const location=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
-      const bounds=svg.viewBox.baseVal;
-      return [Math.max(-4,Math.min(104,((location.x-bounds.x)/bounds.width)*100)),Math.max(-4,Math.min(104,((location.y-bounds.y)/bounds.height)*100))];
+      if (onCanvas) {
+        const {x,y,width,height}=svg.viewBox.baseVal;
+        if (location.x<x || location.x>x+width || location.y<y || location.y>y+height) return null;
+      }
+      return PL.unprojectCourtPoint([location.x,location.y],play.court);
+    }
+    function placeComposerPoint(location) {
+      const key=composer.pickPoint;
+      const value=limitPoint(location,key==='curve'||key==='control'?124:104).join(', ');
+      if (composer.type==='event') {
+        composer[key]=value;
+        if (key==='origin') composer.anchors.start='fixed';
+        if (key==='impact') composer.anchors.contact='fixed';
+        composer.preview=key==='impact'?'contact':'flight';
+      } else {
+        composer.geometry[key]=value;
+        composer.preview=true;
+      }
+      composer.pickPoint='';
+      render();
     }
     function pickPlayer(id) {
       if (activeTool==='ball') {
@@ -1108,22 +1137,35 @@
       commit(()=>{
         const oldCourt=play.court;
         const oldDirection=play.direction;
+        const editingFrame=current();
         play.court=court;
         play.direction=direction;
         const branches=play.scenarios?.map((item)=>item.frames) || [play.frames];
-        const usesHoop=(action)=>action && shotKinds.has(action.kind) && basketMode(action,oldCourt,oldDirection)==='default';
         for (const frames of branches) frames.forEach((frame,i)=>{
           const previous=frames[i-1];
-          const adjust=(action)=>usesHoop(action)
-            ?actionGeometry({...action,goal:'default'},frame,previous,anchorsFor(action,frame,previous,oldCourt,oldDirection)):action;
+          let geometryChanged=false;
+          const adjust=(action)=>{
+            if (!shotKinds.has(action.kind)) return action;
+            const goal=basketMode(action,oldCourt,oldDirection);
+            if (goal==='default') {
+              const adjusted=actionGeometry({...action,goal},frame,previous,anchorsFor(action,frame,previous,oldCourt,oldDirection),true);
+              geometryChanged ||= !sameData(adjusted.points,action.points) || !sameData(adjusted.control,action.control);
+              return adjusted;
+            }
+            // Keep the old far rim intentional when changing which side is the default.
+            return !action.goal && basketMode(action)!==goal?{...action,goal}:action;
+          };
           const adjusted=frame.actions.map(adjust);
           const ballAction=frame.ballAction?adjust(frame.ballAction):undefined;
-          if (!sameData(adjusted,frame.actions) || !sameData(ballAction,frame.ballAction)) {
+          if (geometryChanged) {
             frame.review=true;
             markAuthoredReview(frame);
           }
           frame.actions=adjusted;
           if (ballAction) frame.ballAction=ballAction;
+          if (frame===editingFrame && composer?.source && composer.type!=='event') {
+            composer.source=clone(composer.actionIndex==='legacy'?ballAction:adjusted[composer.actionIndex]);
+          }
         });
         if (pending?.type==='suggestion') pending=null;
       });
@@ -1213,7 +1255,17 @@
         case 'remove-event': removeEvent(); break;
         case 'confirm-event': applyEvent(); break;
         case 'event-preview': composer.preview=composer.preview===value?null:value; render(); break;
-        case 'action-draw': composer.draw=!composer.draw; render(); break;
+        case 'pick-point':
+          composer.pickPoint=composer.pickPoint===value?'':value;
+          composer.draw=false;
+          render();
+          if (composer.pickPoint) {
+            const board=root.querySelector('.ed-court');
+            board.focus({preventScroll:true});
+            board.scrollIntoView({block:'nearest'});
+          }
+          break;
+        case 'action-draw': composer.draw=!composer.draw; composer.pickPoint=''; render(); break;
         case 'action-clear': composer.waypoints=[]; render(); break;
         case 'action-preview': composer.preview=!composer.preview; render(); break;
         case 'suggest-route':
@@ -1276,7 +1328,7 @@
         case 'event-from': case 'event-target': selectEventRole(control.dataset.field.slice(6),value); render(); break;
         case 'event-receiver': case 'event-intendedTarget': composer[control.dataset.field.slice(6)]=value; render(); break;
         case 'action-kind':
-          composer.kind=value; composer.landing=''; composer.draw=false; composer.geometry={}; render();
+          composer.kind=value; composer.landing=''; composer.draw=false; composer.pickPoint=''; composer.geometry={}; render();
           break;
         case 'action-player':
           composer.player=value;
@@ -1284,7 +1336,11 @@
           render();
           break;
         case 'action-target': composer.target=value; render(); break;
-        case 'action-goal': composer.goal=value; render(); break;
+        case 'action-goal':
+          composer.goal=value;
+          if (value!=='fixed') delete composer.geometry[basketField(composer.kind)];
+          render();
+          break;
         case 'action-landing': composer.landing=value; if (composer.preview) render(); break;
       }
     }
@@ -1341,6 +1397,14 @@
         const field=key.slice('action-fixed-'.length);
         if (control.value===control.dataset.original) delete composer.geometry[field];
         else composer.geometry[field]=control.value;
+        if (shotKinds.has(composer.kind) && field===basketField(composer.kind)) {
+          const menu=root.querySelector('[data-field="action-goal"]');
+          if (menu) {
+            const goal=composer.geometry[field]!==undefined?'fixed':composer.goal;
+            menu.querySelector('[value="fixed"]').hidden=goal!=='fixed';
+            menu.value=goal;
+          }
+        }
         const valid=!!composedAction();
         root.querySelectorAll('[data-ed="confirm-action"],[data-ed="action-preview"]').forEach((button)=>button.disabled=!valid);
         return;
@@ -1392,40 +1456,48 @@
     }
     function pointerDown(event) {
       const court=event.target.closest('.ed-court');
-      if (!court || event.button!==0 || modal) return;
-      const playerNode=event.target.closest('[data-player]');
-      const id=playerNode?.dataset.player;
-      drag={id,node:playerNode,original:playerNode?.getAttribute('transform')||'',x:event.clientX,y:event.clientY,court,pointer:event.pointerId,moved:false,start:stagePoint(event)};
+      if (!court || event.button!==0 || modal || drag) return;
+      const marker=event.target.closest('[data-player],[data-inbound-anchor]');
+      const id=marker?.dataset.player || marker?.dataset.inboundAnchor;
+      drag={id,origin:coordinates(current(),id),x:event.clientX,y:event.clientY,court,
+        pointer:event.pointerId,moved:false,start:stagePoint(event)};
       court.setPointerCapture(event.pointerId);
+    }
+    function dragPosition(event,gesture) {
+      const location=stagePoint(event);
+      return location && gesture.start && gesture.origin &&
+        limitPoint(location.map((value,i)=>gesture.origin[i]+value-gesture.start[i]));
     }
     function pointerMove(event) {
       if (!drag || drag.pointer!==event.pointerId || !drag.id || activeTool!=='move') return;
       if (Math.hypot(event.clientX-drag.x,event.clientY-drag.y)<4&&!drag.moved) return;
-      const location=stagePoint(event);
-      if (!location || !drag.start) return;
+      const location=dragPosition(event,drag);
+      if (!location) return;
       drag.moved=true;
       drag.court.classList.add('dragging');
-      const bounds=drag.court.querySelector('svg').viewBox.baseVal;
-      drag.node.setAttribute('transform',`translate(${(location[0]-drag.start[0])*bounds.width/100} ${(location[1]-drag.start[1])*bounds.height/100}) ${drag.original}`);
+      const frame=current();
+      const players=frame.players.map((player)=>player.id===drag.id?{...player,x:location[0],y:location[1]}:player);
+      drag.court.innerHTML=courtFor({...frame,players},{selected:drag.id});
     }
     function pointerUp(event) {
       if (!drag || drag.pointer!==event.pointerId) return;
       const previous=drag;
       drag=null;
-      const location=stagePoint(event);
       if (event.type==='pointercancel') {render();return;}
-      if (previous.moved && location && previous.start) {
-        const initial=coordinates(current(),previous.id);
-        const moved=[initial[0]+location[0]-previous.start[0],initial[1]+location[1]-previous.start[1]].map((value)=>Math.max(-4,Math.min(104,value)));
-        movePlayer(previous.id,moved);
+      const location=previous.moved?dragPosition(event,previous):stagePoint(event,true);
+      if (previous.moved) {
+        if (location) movePlayer(previous.id,location);
+        else render();
+      } else if (composer?.pickPoint && location) {
+        placeComposerPoint(location);
       } else if (composer?.draw && location) {
-        composer.waypoints.push(location);
+        composer.waypoints.push(limitPoint(location));
         composer.preview=true;
         render();
       } else if (previous.id) {
         pickPlayer(previous.id);
       } else if (selected && !isPlaced(selected) && location) {
-        movePlayer(selected,location);
+        movePlayer(selected,limitPoint(location));
       } else if (!pending && !composer && selected && activeTool==='move') {
         selected='';
         persist();
@@ -1445,11 +1517,11 @@
     function drop(event) {
       if (!event.target.closest('.ed-court')) return;
       const id=event.dataTransfer?.getData('text/plain');
-      const location=stagePoint(event);
+      const location=stagePoint(event,true);
       if (ids.includes(id)&&location) {
         event.preventDefault();
         activeTool='move';
-        movePlayer(id,location);
+        movePlayer(id,limitPoint(location));
       }
     }
     function keydown(event) {

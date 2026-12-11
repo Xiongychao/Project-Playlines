@@ -8,12 +8,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchBrowser, eventually } from './playwright.mjs';
 import { mockModel } from './model-fixture.mjs';
+import { assertCourt, courtMeasure } from './court-checks.mjs';
 
 const desktop = { width: 1440, height: 900 };
 const phone = { width: 390, height: 844 };
 const screenshots = process.env.PLAYLINES_SCREENSHOTS;
 
 async function checkCourt(svg, minimumWidth) {
+  assertCourt(await courtMeasure(svg), 'half');
   const layout = await svg.evaluate((element) => {
     const box = element.getBoundingClientRect();
     const stage = element.parentElement.getBoundingClientRect();
@@ -112,8 +114,11 @@ try {
   await checkPhoneIframe(page);
   const phonePreview = await checkCourt(frame.locator('#court svg'), 330);
   checkTouchTargets(phonePreview);
-  await frame.getByRole('button', { name: '前进 0.1 秒' }).click();
-  assert.match(await frame.locator('#clock').innerText(), /2\.0 \/ 2\.0 s/);
+  await page.locator('iframe[title="战术应用预览"]').evaluate(node => node.scrollIntoView({ block:'center' }));
+  const next = frame.getByRole('button', { name: '前进 0.1 秒' });
+  await next.scrollIntoViewIfNeeded();
+  await next.click();
+  await eventually(async () => assert.match(await frame.locator('#clock').innerText(), /2\.0 \/ 2\.0 s/));
   if (screenshots) await page.locator('.creator-result').screenshot({ path: join(screenshots, 'ai-preview-390.png') });
   assert.deepEqual(seen, [{ request: '/responses', prompt }]);
   const downloaded = page.waitForEvent('download');
@@ -127,7 +132,7 @@ try {
   await portable.getByRole('button', { name: '2 · 沿底线反切' }).click();
   assert.equal(await portable.locator('[data-player]').count(), 10);
   assert.match(await portable.locator('#source').innerText(), /AI 生成/);
-  const desktopExport = await checkCourt(portable.locator('#court svg'), 700);
+  const desktopExport = await checkCourt(portable.locator('#court svg'), 500);
   await portable.getByRole('button', { name: '前进 0.1 秒' }).click();
   assert.match(await portable.locator('#clock').innerText(), /1\.1 \/ 2\.0 s/);
   if (screenshots) await portable.screenshot({ path: join(screenshots, 'ai-export-1440.png'), fullPage: true });

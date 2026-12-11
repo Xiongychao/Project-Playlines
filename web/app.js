@@ -312,9 +312,10 @@
     const frameCount = (play.frames?.length || play.scenarios?.[0]?.frames?.length) || 0;
     const description = play.description || (status==='草稿' ? '继续布置站位和关键帧。' : '');
     const competition = teaching && play.caseRef ? play.game?.competition : '';
+    const { aspectRatio } = PL.courtGeometry(play.court, play.direction);
     return `<article class="tactic-card"${competition ? ` data-case-id="${e(play.id)}"` : ''}>
       <a href="${href}" data-route="${destination}" class="card-open" aria-label="${e(play.title)}，${teaching?'查看演示':status==='草稿'?'继续编辑':'打开回放'}">
-        <div class="card-court">${cardCourt(play,teaching)}</div>
+        <div class="card-court" style="--card-court-ratio:${aspectRatio}">${cardCourt(play,teaching)}</div>
         <div class="card-content">
         <div class="card-labels"><span class="card-category">${e((teaching ? play.family : null) || play.category || (play.court==='full'?'全场':'半场'))}</span>
           ${teaching?`<span class="source-label">${e(play.source || '基础示范')}</span>`:`<span class="status-chip ${status==='已保存'?'saved':status==='草稿'?'draft':'updated'}"><span></span>${status}</span>`}</div>
@@ -336,7 +337,7 @@
     const frame = frames[2] || frames[1] || frames[0];
     return `<section class="library-hero ${teaching?'hero-teaching':''}">
       <div class="hero-copy"><h1>${heading}</h1><p>${subheading}</p>${button}</div>
-      <div class="hero-art" aria-hidden="true">${frame?PL.court(frame,{court:'half',theme:'dark',filter:teaching?'defense':'offense',showBall:false}):''}</div>
+      <div class="hero-art" aria-hidden="true">${frame?PL.court(frame,{court:example.court,direction:example.direction,theme:'dark',filter:teaching?'defense':'offense',showBall:false}):''}</div>
     </section>`;
   }
 

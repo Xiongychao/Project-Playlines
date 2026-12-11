@@ -6,7 +6,7 @@ main { max-width: 1040px; margin: 0 auto; padding: 17px 20px; }
 header h1 { font-size: clamp(21px, 4.5vw, 34px); line-height: 1.2; margin: 4px 0; }
 header p, .current p { margin: 5px 0 10px; color: #455d51; }
 #source { font-size: 12px; font-weight: 700; color: #3e6a55; }
-.portable-court { max-width: calc(460px * 45 / 28); margin: 10px auto; border-radius: 10px; overflow: hidden; }
+.portable-court { max-width: calc(570px * var(--court-aspect-ratio)); margin: 10px auto; border-radius: 10px; overflow: hidden; }
 .transport, .frame-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-block: 8px; }
 button { font: inherit; font-size: 13px; background: #f2f5ed; color: #284738; border: 1px solid #b8cbb9; padding: 5px 9px; border-radius: 6px; cursor: pointer; }
 button[aria-pressed="true"], #toggle { color: #fff; background: #29483c; border-color: #29483c; }
@@ -18,9 +18,9 @@ button:disabled { opacity: .55; cursor: default; }
 .current { padding: 9px 0 0; border-top: 1px solid #dfe8dc; }
 .current p { margin-bottom: 0; }
 #possession { margin-inline-start: 10px; }
-@media (max-width: 760px) {
+@media (max-width: 760px), (hover: none) {
   main { padding: 12px 8px; }
-  .transport button { min-width: 44px; min-height: 44px; }
+  .transport button, .frame-tabs button { min-width: 44px; min-height: 44px; }
   .slider input { height: 44px; min-width: 0; }
 }
 @media (max-width: 450px) { .slider { order: 5; flex-basis: 100%; } }

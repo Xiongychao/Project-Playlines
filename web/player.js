@@ -113,7 +113,7 @@
     return { ball, flying, eventPhase: 'contact' };
   }
 
-  function seekFrame(frames, times, time) {
+  function seekFrame(frames, times, time, geometry) {
     const nodePrecision = index => PL.transitionEvent(frames[index]) || PL.transitionEvent(frames[index + 1])
       ? eventPrecision : tolerance;
     const nextIndex = times.findIndex((value, index) => value >= time - nodePrecision(index));
@@ -121,7 +121,8 @@
     const next = frames[nextIndex];
     const event = PL.transitionEvent(next);
     if (nextIndex === 0 || Math.abs(time - times[nextIndex]) < nodePrecision(nextIndex)) {
-      const settled = event ? { ball: PL.eventOutcome(event), flying: null, eventPhase: 'settled' } : {};
+      const looseBall = event?.result === 'loose' ? PL.eventAction(event).after?.at(-1) : null;
+      const settled = event ? { ball: PL.eventOutcome(event), flying: null, eventPhase: 'settled', ...(looseBall ? { looseBall } : {}) } : {};
       return { frame: { ...next, ...settled, actions: actionsOf(next) }, index: nextIndex, atNode: true };
     }
 
@@ -155,7 +156,7 @@
     let ball = previous.ball;
     let flying = null;
     if (flight && ratio >= release) {
-      flying = PL.flightOnCourt(flight, (ratio - release) / (1 - release));
+      flying = PL.flightOnCourt(flight, (ratio - release) / (1 - release), geometry);
       if (flying) ball = null;
     }
 
@@ -166,12 +167,13 @@
     const frames = sourceFrames?.length ? sourceFrames : [emptyFrame];
     const mode = ['duration', 'clock'].includes(play.timeMode) ? play.timeMode : 'auto';
     const timing = buildTiming(frames, mode);
+    const geometry = { court: play.court, direction: play.direction };
     const bounds = (time) => Number.isFinite(time) ? Math.max(0, Math.min(timing.total, time)) : 0;
     return {
       duration: timing.total,
       times: timing.times,
       mode,
-      at: (time) => seekFrame(frames, timing.times, bounds(time)),
+      at: (time) => seekFrame(frames, timing.times, bounds(time), geometry),
       clockAt: (time) => clockAt(timing, bounds(time)),
     };
   };
@@ -413,7 +415,8 @@
     }
 
     function renderPage() {
-      root.innerHTML = `<article class="pl-page${state.present ? ' pl-present' : ''}" aria-label="战术播放器">
+      const { aspectRatio } = PL.courtGeometry(play.court, play.direction);
+      root.innerHTML = `<article class="pl-page${state.present ? ' pl-present' : ''}" style="--court-ratio: ${aspectRatio}" aria-label="战术播放器">
         <header class="pl-head">
           <div>
             <nav class="pl-crumb" aria-label="面包屑">
@@ -632,7 +635,7 @@
         <div class="pl-group">${button('查看组图', 'image-group', { glyph: 'grid' })}${button('下载全部帧', 'export-all', { glyph: 'download', primary: true, disabled: state.exporting })}</div>
       </div>
       <div class="pl-gallery">${frames.map((frame, index) => `<article class="pl-preview-card">
-        <button type="button" class="pl-image-court" aria-label="放大第 ${index + 1} 帧" data-command="image-open" data-index="${index}">${draw(frame, { filter: roleFilter, showBall: false })}</button>
+        <button type="button" class="pl-image-court" aria-label="放大第 ${index + 1} 帧" data-command="image-open" data-index="${index}">${draw(frame, { showBall: false })}</button>
         <div class="pl-card-body">
           <span class="pl-frame-indicator">${frameMeta(index, timing, true)}</span>
           <h3>${esc(frameTitle(frame, index))}</h3>
@@ -648,9 +651,9 @@
     function stepsMarkup() {
       return `<div class="pl-output-head"><div><h2>步骤版</h2><p>依关键帧讲解行动与球权变化。</p></div></div>
       <div class="pl-step-board">${frames.map((frame, index) => {
-        const details = chooseText(frame, frames[index - 1], roleFilter, index, timing);
+        const details = chooseText(frame, frames[index - 1], state.filter, index, timing);
         return `<article class="pl-steps-card">
-          <div class="pl-steps-court">${draw(frame, { filter: roleFilter, showBall: false })}</div>
+          <div class="pl-steps-court">${draw(frame, { showBall: false })}</div>
           <div class="pl-step-text">
             <span class="pl-frame-indicator">${esc(details.meta)}</span>
             <h3>${esc(details.title)}</h3>
@@ -666,7 +669,7 @@
     }
 
     function textItems() {
-      return frames.map((frame, index) => chooseText(frame, frames[index - 1], roleFilter, index, timing));
+      return frames.map((frame, index) => chooseText(frame, frames[index - 1], state.filter, index, timing));
     }
 
     function openingText() {
@@ -705,7 +708,7 @@
         <div><span class="pl-frame-indicator">${groupMode ? '组图预览 · ' : ''}${frameMeta(index, timing, true)}</span><h2>${esc(frameTitle(frame, index))}</h2></div>
         ${button('关闭', 'image-close', { glyph: 'x' })}
       </div>
-      <div class="pl-lightbox-image">${draw(frame, { filter: roleFilter, showBall: false })}</div>
+      <div class="pl-lightbox-image">${draw(frame, { showBall: false })}</div>
       <div class="pl-lightbox-foot">
         <div class="pl-group">
           ${button('上一张', 'image-prev', { disabled: index === 0 })}
@@ -725,7 +728,7 @@
       buttonNode.disabled = true;
       try {
         await PL.downloadCourt({ ...frame, actions: actionsOf(frame) },
-          { ...courtOptions(roleFilter), showBall: false }, `${play.title || '战术'}-${suffix}.png`);
+          { ...courtOptions(), showBall: false }, `${play.title || '战术'}-${suffix}.png`);
         PL.toast('已生成纯图 PNG');
       } catch {
         PL.toast('生成图片失败，请重试');
@@ -740,7 +743,7 @@
       const buttons = viewRoot.querySelectorAll('[data-command="export-all"]');
       buttons.forEach((node) => { node.disabled = true; });
       try {
-        const opts = { ...courtOptions(roleFilter), showBall: false };
+        const opts = { ...courtOptions(), showBall: false };
         const entries = await Promise.all(frames.map(async (frame, index) => {
           const png = await PL.courtPng({ ...frame, actions: actionsOf(frame) }, opts);
           return [`frame-${String(index + 1).padStart(2, '0')}.png`, new Uint8Array(await png.arrayBuffer())];

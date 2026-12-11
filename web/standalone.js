@@ -5,6 +5,8 @@
   const { play, source } = JSON.parse(data);
   const timeline = PL.makeTimeline(play);
   const limit = timeline.duration;
+  const court = element('court');
+  court.style.setProperty('--court-aspect-ratio', PL.courtGeometry(play.court, play.direction).aspectRatio);
   const toggle = element('toggle');
   const range = element('time');
   const buttons = play.frames.map((frame, index) => {
@@ -32,7 +34,7 @@
   function seek(position) {
     time = Math.max(0, Math.min(limit, position));
     const { frame, index } = timeline.at(time);
-    element('court').innerHTML = PL.court(frame, { court: play.court, direction: play.direction });
+    court.innerHTML = PL.court(frame, { court: play.court, direction: play.direction });
     element('frame-title').textContent = frame.title;
     element('frame-note').textContent = frame.note;
     element('possession').textContent = frame.ball

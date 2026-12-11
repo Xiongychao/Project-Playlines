@@ -115,7 +115,7 @@
 .pl-quiet-button[aria-pressed=true] { background: var(--pl-active); border-color: var(--pl-line); }
 .pl-board {
   width: 100%;
-  aspect-ratio: 45 / 28;
+  aspect-ratio: var(--court-ratio);
   max-height: min(52vh, 462px);
   overflow: hidden;
   display: grid;
@@ -215,9 +215,11 @@
 .pl-gallery { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 15px; }
 .pl-image-court {
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   width: 100%;
-  height: clamp(130px, 20vw, 238px);
+  aspect-ratio: var(--court-ratio);
+  max-height: 238px;
   border: 0;
   padding: 0;
   background: var(--court-surround, #e5e2d9);
@@ -229,8 +231,17 @@
 .pl-card-actions { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
 .pl-step-board { display: grid; gap: 12px; }
 .pl-steps-card { display: grid; grid-template-columns: minmax(150px, 235px) minmax(0, 1fr); overflow: hidden; }
-.pl-steps-court { min-height: 130px; padding: 8px; display: grid; place-items: center; background: var(--court-surround, #e5e2d9); }
-.pl-steps-court > svg { max-height: 180px; }
+.pl-steps-court {
+  align-self: center;
+  width: 100%;
+  aspect-ratio: var(--court-ratio);
+  max-height: 196px;
+  padding: 8px;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  background: var(--court-surround, #e5e2d9);
+}
 .pl-step-text { padding: 14px 17px; }
 .pl-step-text h3 { margin: 4px 0 8px; font-size: 18px; }
 .pl-step-text p { margin: 4px 0; font-size: 14px; line-height: 1.55; }
@@ -253,7 +264,14 @@
 .pl-lightbox::backdrop { background: #111c20bb; }
 .pl-lightbox-head, .pl-lightbox-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 9px; padding: 12px 15px; }
 .pl-lightbox-head h2 { font-size: 18px; line-height: 1.25; margin: 4px 0 0; }
-.pl-lightbox-image { height: min(60vh, 510px); display: grid; place-items: center; background: var(--court-surround, #e5e2d9); }
+.pl-lightbox-image {
+  aspect-ratio: var(--court-ratio);
+  max-height: min(60vh, 510px);
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  background: var(--court-surround, #e5e2d9);
+}
 html:has(.pl-present) { overflow: hidden; }
 .pl-present {
   position: fixed;
@@ -302,15 +320,14 @@ html:has(.pl-present) { overflow: hidden; }
   .pl-present { grid-template-rows: auto auto; align-content: start; }
   .pl-present .pl-workspace { height: auto; }
   .pl-present .pl-stage { min-height: 0; }
-  .pl-present .pl-stage-main { display: block; }
-  .pl-present .pl-board { aspect-ratio: 45 / 28; }
+  .pl-present .pl-stage-main { display: block; flex: none; }
+  .pl-present .pl-board { aspect-ratio: var(--court-ratio); }
 }
 @media (max-width: 460px) {
   .pl-stage-head { flex-wrap: wrap; gap: 5px; }
   .pl-stage-options { margin-left: auto; }
   .pl-head-actions { gap: 5px; }
   .pl-gallery { grid-template-columns: 1fr; }
-  .pl-image-court { height: 180px; }
   .pl-steps-card { grid-template-columns: minmax(0, 1fr); }
   .pl-step-text { padding: 12px; }
   .pl-controls { padding-left: 9px; padding-right: 9px; }

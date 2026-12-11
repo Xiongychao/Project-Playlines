@@ -30,13 +30,18 @@ npm run dev
 
 ```sh
 npm run build
+npm run build:worker
 npm test
 # 保持 npm run dev 在另一个终端运行。
 npm run test:browser
 npm run test:generate
+npm run test:competition
+npm run test:court
 ```
 
 浏览器测试需要 Playwright。可用 `npm install --no-save playwright` 和 `npx playwright install chromium` 安装测试依赖，或设置 `PLAYWRIGHT_MODULE` 和 `PLAYWRIGHT_CHROMIUM` 使用现有安装。
+
+`npm run test:court` 自行启动隔离服务，从本地 Git 的 `bffe119` 复原旧版。逐组实测数据、截图和下载件写入 `test-results/court-v2/`，可用 `PLAYLINES_COURT_EVIDENCE` 改变路径。几项测试共用构建目录，按上面的顺序运行。iOS Safari 和人工判读按 [球场比例验收记录](docs/court-v2-acceptance.md) 复验。
 
 - [项目架构](docs/architecture.md)
 - [测试报告与 PRD 用例结果](docs/testing.md)

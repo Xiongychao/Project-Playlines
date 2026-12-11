@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { eventually, launchBrowser } from './playwright.mjs';
+import { assertCourt, courtMeasure, measurePng, near } from './court-checks.mjs';
 
 const base = new URL(process.env.PLAYLINES_URL || 'http://127.0.0.1:4317');
 const cases = [];
@@ -140,8 +141,8 @@ async function jump(page, index) {
   await command(page, 'jump').and(attr(page, 'data-index', index)).click();
 }
 const coordinates = (court) => court.locator('[data-player]').evaluateAll((nodes) =>
-  Object.fromEntries(nodes.map((node) => [node.dataset.player, node.getAttribute('transform').match(/[-\d.]+/g).map(Number)])));
-const routeInk = (court) => court.evaluate((svg) => svg.children[1].innerHTML);
+  Object.fromEntries(nodes.map((node) => [node.dataset.player, node.dataset.anchor.split(',').map(Number)])));
+const routeInk = (court) => court.evaluate((svg) => svg.children[1].firstElementChild.innerHTML);
 async function assertRoster(court) {
   const display = await court.locator('text').evaluateAll((nodes) =>
     nodes.map((node) => [node.closest('[data-player]')?.dataset.player || '', node.textContent.trim(), Number(node.getAttribute('font-size'))]));
@@ -173,8 +174,8 @@ async function setBall(page, id) {
 }
 function svgPoint(court, [x, y]) {
   return court.evaluate((svg, [x, y]) => {
-    const bounds = svg.viewBox.baseVal;
-    const point = new DOMPoint(bounds.x + x * bounds.width / 100, bounds.y + y * bounds.height / 100);
+    const bounds = svg.querySelector('[data-court-field]').getBBox();
+    const point = new DOMPoint((9 * x - 38) * bounds.width / 824, (5.6 * y - 31) * 15 / 498);
     const viewport = point.matrixTransform(svg.getScreenCTM());
     return [viewport.x, viewport.y];
   }, [x, y]);
@@ -455,7 +456,8 @@ async function stageFit(page, { tight = false, minWidth = 0, maxWidth = Infinity
   const { drawn, stage } = measure;
   const width = drawn.right - drawn.left;
   const height = drawn.bottom - drawn.top;
-  assert.deepEqual(measure.viewBox, [900, 560]);
+  const court = playerBoard(page);
+  assertCourt(await courtMeasure(court), await court.getAttribute('data-court-type'));
   assert.ok(width > 0 && height > 0 && Math.abs(measure.horizontal / measure.vertical - 1) <= 0.01, 'SVG axes use the same scale');
   assert.ok(drawn.left >= stage.left - 1 && drawn.right <= stage.right + 1 &&
     drawn.top >= stage.top - 1 && drawn.bottom <= stage.bottom + 1, 'all four corners of the court are visible');
@@ -751,6 +753,7 @@ test('A23', '动作切换与线路滤镜保留球权', async ({ page }) => {
 test('A24', '全场左篮、十人布阵和向下一帧继承', async ({ page }) => {
   await startEditor(page, { full: true });
   assert.equal(await field(page, 'direction').inputValue(), 'left');
+  assertCourt(await courtMeasure(editorBoard(page)), 'full');
   await assertRoster(editorBoard(page));
   await setBall(page, 'o1');
   const before = testFrame(await latestDraft(page), 0);
@@ -1065,7 +1068,8 @@ test('A39', '单图、组图和真实 PNG、ZIP 下载', async ({ page }) => {
   const image = modal.locator('.pl-lightbox-image svg');
   await assertRoster(image);
   assert.deepEqual([await coordinates(image), await routeInk(image)], expected);
-  assertPng(await downloadBytes(page, modal.locator('[data-command="export-one"]'), '.png'));
+  const geometry = assertCourt(await courtMeasure(image), 'half');
+  await measurePng(page, await downloadBytes(page, modal.locator('[data-command="export-one"]'), '.png'), geometry, 'half');
   await command(page, 'image-close').click();
   await command(page, 'image-group').click();
   await content(modal, /组图预览/);
@@ -1075,7 +1079,7 @@ test('A39', '单图、组图和真实 PNG、ZIP 下载', async ({ page }) => {
   assert.equal(files.length, 5);
   for (const [name, bytes] of files) {
     assert.ok(name.endsWith('.png'));
-    assertPng(bytes);
+    await measurePng(page, bytes, geometry, 'half');
   }
 }, personal);
 test('A40', '步骤卡描述球权和讲解，跳转画面一致', async ({ page }) => {
@@ -1175,10 +1179,15 @@ test('A43', '新建完整挡拆、挤过、顺下接球并产出三种版本', a
 test('A44', '课程卡、画板、播放器、缩略图和图例只有 1–5 号', async ({ page }) => {
   await teaching(page);
   await assertEachRoster(page.locator('.card-court svg.pl-court'));
+  for (const court of await page.locator('.card-court svg.pl-court').all()) {
+    assertCourt(await courtMeasure(court), await court.getAttribute('data-court-type'));
+  }
   await page.getByRole('link', { name: /动作图例/ }).first().click();
   await assertEachRoster(page.locator('.court-legend-card svg.pl-court'));
   await page.locator('.court-legend-card').first().click();
   await assertRoster(page.locator('dialog[open] svg.pl-court'));
+  const legend = page.locator('dialog[open] svg.pl-court');
+  assertCourt(await courtMeasure(legend), await legend.getAttribute('data-court-type'));
   assertPng(await downloadBytes(page, page.locator('[data-legend-save]'), '.png'));
   await visit(page, '#personal');
   await menu(page, 'qa-pnr', 'edit');
@@ -1213,7 +1222,7 @@ test('A45', '场外边注可收展，导出不带文字和引线', async ({ page
     const hitsAction = [...svg.querySelectorAll('[data-action-kind] :is(path, circle, polygon)')].some((shape) => {
       const length = shape.getTotalLength();
       const matrix = shape.getScreenCTM();
-      const samples = Math.max(2, Math.ceil(length / 3));
+      const samples = Math.max(2, Math.ceil(length * Math.hypot(matrix.a, matrix.b) / 3));
       return Array.from({ length: samples }, (_, i) => i / (samples - 1))
         .some((ratio) => {
           const point = shape.getPointAtLength(ratio * length).matrixTransform(matrix);
@@ -1258,8 +1267,7 @@ async function assertFullCourt(court) {
       const matrix = inverse.multiply(circle.getCTM());
       const radius = circle.r.baseVal.value;
       const center = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(matrix);
-      return [center.x, center.y, radius * Math.hypot(matrix.a, matrix.b), radius * Math.hypot(matrix.c, matrix.d)]
-        .map((value) => Math.round(value * 100) / 100);
+      return [center.x, center.y, radius * Math.hypot(matrix.a, matrix.b), radius * Math.hypot(matrix.c, matrix.d)];
     }).sort((a, b) => a[0] - b[0]);
     const arcs = [...svg.querySelectorAll('[data-court-line="free-throw"], [data-court-line="free-throw-back"]')]
       .map((arc) => {
@@ -1269,12 +1277,17 @@ async function assertFullCourt(court) {
       });
     return { rings: circles('rim'), center: circles('center'), arcs };
   });
-  assert.deepEqual(geometry.rings.map(([x, y]) => [x, y]), [[84, 280], [816, 280]], 'saved shots use the same two hoops');
-  assert.ok(geometry.rings.every(([, , rx, ry]) => rx > 0 && rx === ry), 'both hoops are round');
+  assert.equal(geometry.rings.length, 2);
+  geometry.rings.forEach(([x,y,rx,ry], index) => {
+    near(x, [1.575,26.425][index], .01, 'hoop position');
+    near(y, 7.5, .01, 'hoop centerline');
+    assert.ok(rx > 0 && Math.abs(rx - ry) <= .01, 'both hoops are round');
+  });
   assert.equal(geometry.center.length, 1);
   const [[x, y, rx, ry]] = geometry.center;
-  assert.deepEqual([x, y], [450, 280]);
-  assert.ok(rx > 0 && rx === ry, 'the center circle is round');
+  near(x, 14, .01, 'center circle x');
+  near(y, 7.5, .01, 'center circle y');
+  assert.ok(rx > 0 && Math.abs(rx - ry) <= .01, 'the center circle is round');
   assert.equal(geometry.arcs.length, 4);
   assert.ok(geometry.arcs.every((ratio) => Math.abs(ratio - 1) < 0.01), 'each free-throw half-circle is round');
 }
@@ -1317,7 +1330,7 @@ test('A46', '响应式顺序、返回保留过滤和草稿恢复', async ({ page
 
   await visit(page);
   await field(page, 'q').fill('');
-  for (const [title, hoop] of [['验收全场左攻与演示长标题换向检查', 84], ['验收全场右攻', 816]]) {
+  for (const [title, hoop, direction] of [['验收全场左攻与演示长标题换向检查', 1.575, 'left'], ['验收全场右攻', 26.425, 'right']]) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await onPlayer(page, title);
     const court = playerBoard(page);
@@ -1331,16 +1344,17 @@ test('A46', '响应式顺序、返回保留过滤和草稿恢复', async ({ page
     await lastFrame(page);
     const tip = await actionOn(court, 'shot', 'o1').locator('polygon').evaluate((arrow) => {
       const point = arrow.points.getItem(0);
-      return [point.x, point.y];
+      const root = arrow.ownerSVGElement;
+      const projected = new DOMPoint(point.x,point.y).matrixTransform(root.getCTM().inverse().multiply(arrow.getCTM()));
+      return [projected.x, projected.y];
     });
-    assert.ok(Math.hypot(tip[0] - hoop, tip[1] - 280) < 7, 'release arrow terminates at the old hoop');
+    assert.ok(Math.hypot(tip[0] - hoop, tip[1] - 7.5) < .3, 'release arrow terminates near the corresponding real hoop');
     await command(page, 'tab', 'images').click();
     const finalCourt = ui(page, 'view').locator('svg.pl-court').last();
     await assertFullCourt(finalCourt);
     await assertRoster(finalCourt);
     const png = await downloadBytes(page, command(page, 'export-one').last(), '.png');
-    assertPng(png);
-    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1800, 1120]);
+    await measurePng(page, png, assertCourt(await courtMeasure(finalCourt), 'full'), 'full', direction);
     await command(page, 'back').click();
   }
 
@@ -1397,7 +1411,7 @@ test('A48', '五对位、持球侧防守与真实掩护位置', async ({ page })
   }
   await jump(page, 1);
   await count(actionOn(board, 'screen', 'o4'), 1);
-  const screenAt = await actionOn(board, 'screen', 'o4').locator('path').first().evaluate((wall) => wall.getAttribute('transform').match(/[-\d.]+/g).slice(0, 2).map(Number));
+  const screenAt = (await actionOn(board, 'screen', 'o4').getAttribute('data-anchor')).split(',').map(Number);
   const screenPositions = await coordinates(board);
   assert.ok(lengthBetween(screenAt, screenPositions.d1) < svgWidth * 0.12);
   assert.ok(lengthBetween(screenPositions.d4, screenPositions.o4) < svgWidth * 0.17);
