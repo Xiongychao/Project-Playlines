@@ -11,6 +11,7 @@
   const esc = (value) => PL.escape(value ?? '');
   const icon = (name) => PL.icon(name, 16) || '';
   const displayTime = (value) => Number(value).toFixed(1);
+  const shotClockLabel = (seconds) => seconds == null ? '' : `进攻钟 ${displayTime(seconds)} 秒`;
   const areaLabel = (play) => play.court === 'full' ? '全场' : '半场';
   const sideLabel = { personal: '个人战术', offense: '进攻教学', defense: '防守教学' };
 
@@ -547,13 +548,13 @@
     function refreshPlayer() {
       if (!refs.board) return;
       const { frame, index, atNode } = timing.at(state.t);
-      const tick = timing.clockAt(state.t);
+      const clock = shotClockLabel(timing.clockAt(state.t));
       refs.board.innerHTML = draw(frame, { notes: state.notes });
       refs.progress.textContent = `${displayTime(state.t)} / ${displayTime(timing.duration)} 秒`;
       refs.range.value = state.t;
       refs.range.setAttribute('aria-valuetext', `已播放 ${displayTime(state.t)} 秒，共 ${displayTime(timing.duration)} 秒`);
-      refs.clock.hidden = tick === null;
-      if (tick !== null) refs.clock.textContent = `进攻钟 ${displayTime(tick)} 秒`;
+      refs.clock.hidden = !clock;
+      if (clock) refs.clock.textContent = clock;
       refs['ball-state'].textContent = frame.flying ? '球在飞行' : ballName(frame.ball);
       syncPlayControls();
 
@@ -669,7 +670,10 @@
     }
 
     function textItems() {
-      return frames.map((frame, index) => chooseText(frame, frames[index - 1], state.filter, index, timing));
+      return frames.map((frame, index) => ({
+        ...chooseText(frame, frames[index - 1], state.filter, index, timing),
+        clock: shotClockLabel(timing.clockAt(timing.times[index])),
+      }));
     }
 
     function openingText() {
@@ -685,13 +689,13 @@
       <div class="pl-textboard">
         <h3>${esc(play.title || '未命名战术')}${currentScenario() ? ` · ${esc(currentScenario().name)}` : ''}</h3>
         <p>${esc(openingText())}</p>
-        <ol>${textItems().map((item) => `<li><strong>${esc(item.meta)} · ${esc(item.title)}</strong>${item.action ? `<p>${esc(item.action)}</p>` : ''}<p>球权 · ${esc(item.ball)}</p>${item.note ? `<p>${esc(item.note)}</p>` : ''}${item.trigger ? `<p>触发与对位 · ${esc(item.trigger)}</p>` : ''}${item.teaching ? `<p>教学补画 · ${esc(item.teaching)}</p>` : ''}</li>`).join('')}</ol>
+        <ol>${textItems().map((item) => `<li><strong>${esc(item.meta)} · ${esc(item.title)}</strong>${item.clock ? `<p data-ui="text-clock">${esc(item.clock)}</p>` : ''}${item.action ? `<p>${esc(item.action)}</p>` : ''}<p>球权 · ${esc(item.ball)}</p>${item.note ? `<p>${esc(item.note)}</p>` : ''}${item.trigger ? `<p>触发与对位 · ${esc(item.trigger)}</p>` : ''}${item.teaching ? `<p>教学补画 · ${esc(item.teaching)}</p>` : ''}</li>`).join('')}</ol>
       </div>`;
     }
 
     function textForClipboard() {
       const scenario = currentScenario()?.name;
-      const lines = textItems().map((item) => [`${item.meta} · ${item.title}`, item.action, `球权 · ${item.ball}`, item.note,
+      const lines = textItems().map((item) => [`${item.meta} · ${item.title}`, item.clock, item.action, `球权 · ${item.ball}`, item.note,
         item.trigger ? `触发与对位 · ${item.trigger}` : '',
         item.teaching ? `教学补画 · ${item.teaching}` : ''].filter(Boolean).join('\n'));
       const provenance = source ? [source.label, source.lesson, ...source.fields.map(([label, value]) => `${label} · ${value}`),

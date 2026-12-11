@@ -1,0 +1,288 @@
+{
+  "schemaVersion": "1.0.0",
+  "suiteId": "playlines-create-personal-tactic",
+  "title": "Playlines 新建个人战术端到端用例",
+  "language": "zh-CN",
+  "status": "designed",
+  "scope": "从空白编辑器手工新建个人战术。覆盖布阵、关键帧、路线、球权、时序、分支、保存、恢复及三种战术版本。",
+  "references": [
+    {"id": "PRD4", "path": "../Playlines 篮球战术板产品需求规格 v4.0.html", "sections": ["§6 关键帧画板", "§7 选填时间与进攻钟", "A01–A51"]},
+    {"id": "COURT2", "path": "Playlines 篮球场比例修正产品需求规格 v2.0.md", "sections": ["CB-R01", "CB-R03–CB-R09"]},
+    {"id": "COMP1", "path": "Playlines 实战战术库产品需求规格 v1.0.md", "sections": ["R3–R7"]}
+  ],
+  "executionContract": {
+    "startRoute": "#personal",
+    "startAction": "开始画战术",
+    "source": "blank_editor",
+    "defaultViewportCssPx": [1440, 900],
+    "preconditions": [
+      "每例使用独立浏览器配置或干净浏览器上下文，打开同一候选构建。由「我的战术 → 开始画战术」新建。",
+      "通过页面录入布阵、动作和事件。测试工具可以读取页面、导出文件及已保存的数据用于断言；建战术通过正常编辑器操作完成。",
+      "建议用用例 ID 加本次执行编号区分同名测试作品。搜索和保存校验以本次实际输入的完整名称为准。"
+    ],
+    "coordinateSpace": {
+      "unit": "legacy_canvas_percent",
+      "axis": "X 从屏幕左向右，Y 从屏幕上向下。o1–o5 是进攻方，d1–d5 是防守方。",
+      "projection": "修正后的画板使用 CB-R04 将本文件坐标投影到球场，再转换到指针位置。旧构建可用 900×560 SVG 验证编辑步骤，记录构建版本。坐标不得按新版 SVG 全画布宽高直接换算。",
+      "oldFieldBounds": {"x": [4.2222222222, 95.7777777778], "y": [5.5357142857, 94.4642857143]},
+      "maxPointerErrorPercentagePoint": 0.3,
+      "courtWidthHeightM": {"half": [14, 15], "full": [28, 15]}
+    },
+    "frameRules": {
+      "inheritance": "第一帧按 openingPositions 布置十人。后续帧从上一帧添加，未列在 moves 的人延续位置；新帧继承原球权，确认球路或事件后核对 holder。title 写入「步骤标题」。有 branches 时按各分支的 frameIds 编排，并在 fromFrame 创建分支。",
+      "ballRules": "holder 是这一帧落定时的逻辑持球者，null 表示无持球。确认动作前检查上一帧球权。一个过渡的主要球路只录一次，传接与出手分帧。",
+      "timingModes": {"auto": "每段默认 1 秒", "duration": "各段据输入设置，null 区段留空并按 1 秒", "clock": "输入剩余秒数，null 留空，由两侧读数均分"},
+      "maxTimeErrorSeconds": 0.002,
+      "stepSeconds": 0.1,
+      "archiveFlow": "点击「保存」，填战术名称、分类和标签，在弹窗确认「保存战术」。在「我的战术」通过同名卡打开正式回放，再刷新重开，并通过编辑入口核对草稿或正式数据。"
+    },
+    "priorityDefinitions": {
+      "P0": "新建、主要战术表达或关键球权的发布验收",
+      "P1": "场景扩展、设备覆盖和边界处理的回归验收"
+    },
+    "assertionRules": [
+      "逐个执行 steps 中的操作，按 expectedResultIds 对照 expectedResults。每个验证点记录实际结果与证据，结果为 PASS、FAIL 或 BLOCKED。",
+      "路线几何读实际逻辑锚点和经过点。球衣避让、箭头裁短与球的结束状态按原 PRD 测量，球路绑定篮筐的判据是逻辑端点。",
+      "若验证飞球是否可见或位置，先在正常回放中开启「显示球」。可同时读取时间轴状态进行毫秒级对照。",
+      "测试用例是设计交付。执行时记录构建、设备、浏览器、视口和截图或导出件。若未通过，记录首次失败的用例、步骤、验证点、期望与实测。"
+    ]
+  },
+  "cases": [
+    {
+      "id": "NEW-01",
+      "scenarioName": "高位挡拆的两种读防",
+      "scenarioCategory": "半场攻防分支",
+      "title": "同一掩护分出挤过顺下与绕后干拔",
+      "priority": "P0",
+      "requirementRefs": ["PRD4:A19", "PRD4:A26", "PRD4:A43", "PRD4:A51", "COURT2:CB-R06"],
+      "testData": {
+        "court": "half", "direction": "right", "viewportCssPx": [1440, 900],
+        "timeMode": "auto",
+        "archive": {"name": "验收｜高位挡拆双分支", "category": "挡拆", "tags": ["新建用例", "读防"]},
+        "openingPositions": {"o1":[28,42],"o2":[75,88],"o3":[53,15],"o4":[45,67],"o5":[82,23],"d1":[35.5,43],"d2":[74,81.5],"d3":[55,21],"d4":[49,61],"d5":[78,29.5]},
+        "branches": [
+          {"id":"main","name":"主情景","frameIds":["F01","F02","F03A","F04A"]},
+          {"id":"under","name":"绕后后干拔","fromFrame":"F02","frameIds":["F01","F02","F03B","F04B"]}
+        ],
+        "frames": [
+          {"id":"F01","title":"持球端开场","t":0,"holder":"o1","moves":{},"actions":[]},
+          {"id":"F02","title":"4号上提挡拆","t":1,"holder":"o1","moves":{"o4":[36,50]},"actions":[{"kind":"screen","player":"o4","target":"o1","defender":"d1"}]},
+          {"id":"F03A","title":"防守1号从持球侧挤过","t":2,"holder":"o1","moves":{"d1":[34,70]},"actions":[{"kind":"over","player":"d1","via":[[29,57]]}]},
+          {"id":"F04A","title":"4号顺下接球","t":3,"holder":"o4","moves":{"o4":[69,47]},"actions":[{"kind":"roll","player":"o4","landing":"禁区"},{"kind":"pass","player":"o1","target":"o4"}]},
+          {"id":"F03B","title":"防守1号绕后","t":2,"holder":"o1","moves":{"d1":[46,62]},"actions":[{"kind":"under","player":"d1","via":[[44,54]]}]},
+          {"id":"F04B","title":"1号在掩护后干拔","t":3,"holder":null,"moves":{"o1":[43,36]},"actions":[{"kind":"pullup","player":"o1","goal":"default"}]}
+        ]
+      },
+      "steps": [
+        {"id":"S01","action":"新建半场，点「套用开场站位」，按 openingPositions 核对十人，再用「设持球」指定 o1。","frameRefs":["F01"],"expectedResultIds":["V01"]},
+        {"id":"S02","action":"添加第二帧，移动 o4 至 [36,50]，点「挡拆」。在动作区核对自动确认，或在识别卡出现时记录候选与确认结果。","frameRefs":["F02"],"expectedResultIds":["V02"]},
+        {"id":"S03","action":"依帧表编排主情景。用「路线与其他动作」录入挤过及途经点，再录入顺下和「传球与投篮 → 传球」。","frameRefs":["F03A","F04A"],"expectedResultIds":["V03"]},
+        {"id":"S04","action":"回到 F02，从该帧点「新增防守情景」，输入「绕后后干拔」。核对创建后的两帧，再添加 F03B、F04B，录入绕后途经点与干拔。","frameRefs":["F01","F02","F03B","F04B"],"expectedResultIds":["V04","V05"]},
+        {"id":"S05","action":"正式保存并从「我的战术」打开。切换情景，在 0.9 秒用 0.1 秒步进一步到 1.0 秒再退回。分别打开两情景的图片、步骤、文字。最后刷新并回编辑器。","frameRefs":["F02","F04A","F04B"],"expectedResultIds":["V06","V07"]}
+      ],
+      "expectedResults": [
+        {"id":"V01","assertion":"F01 恰好有 o1–o5 和 d1–d5，十人站位匹配，只有 o1 持球，动作数为 0。"},
+        {"id":"V02","assertion":"F02 移动前继承 F01 站位和球权；完成动作后仅一块有效短墙，角色为 o4 掩护 o1 并影响 d1，球仍为 o1。已知唯一候选布局应直接确认。"},
+        {"id":"V03","assertion":"主情景 F03A 只有 d1 的挤过线路，经过给定点。F04A 有 o4 顺下和 o1→o4 传球，帧末仅 o4 持球。"},
+        {"id":"V04","assertion":"新情景生成时只有 F01、F02，共享十人、持球、标题和已确认掩护。主情景的 F03A、F04A 在主情景仍完整。"},
+        {"id":"V05","assertion":"新情景 F03B 是 d1 绕后；F04B 是 o1 干拔，逻辑终点在右篮，帧末无持球。两个情景的路线、终结者与球权独立。"},
+        {"id":"V06","assertion":"两情景最终各 4 帧，正式时点顺序均为 0、1、2、3 秒。步进往返命中 1.0 秒掩护节点且回到相同的 0.9 秒；图面与该时点、该情景一致。"},
+        {"id":"V07","assertion":"保存刷新后两情景可打开，图片、步骤及文字分别反映各自终结，主情景显示「挤过／顺下／4号接球」，新情景显示「绕后／1号干拔」。"}
+      ]
+    },
+    {
+      "id": "NEW-02",
+      "scenarioName": "边线发球找底角",
+      "scenarioCategory": "半场界外球与无球配合",
+      "title": "手机手工布阵，编排真掩护、界外发球和底角出手",
+      "priority": "P1",
+      "requirementRefs": ["PRD4:A17", "PRD4:A24", "PRD4:A39", "PRD4:A46", "COMP1:R4", "COMP1:R5", "COURT2:CB-R04"],
+      "testData": {
+        "court": "half", "direction": "right", "viewportCssPx": [390, 844], "touch": true,
+        "timeMode": "auto",
+        "archive": {"name": "验收｜边线球掩护底角", "category": "边线球与底线球", "tags": ["新建用例", "界外球"]},
+        "openingPositions": {"o1":[45,39],"o2":[67,31],"o3":[63,2],"o4":[68,23],"o5":[79,64],"d1":[52,38],"d2":[76,24],"d3":[58,16],"d4":[70,34],"d5":[85,60]},
+        "frames": [
+          {"id":"F01","title":"3号边线外准备发球","t":0,"holder":"o3","moves":{},"actions":[]},
+          {"id":"F02","title":"4号掩护，2号到深底角","t":1,"holder":"o3","moves":{"o4":[74,26],"o2":[86,9]},"actions":[{"kind":"screen","player":"o4","target":"o2","defender":"d2"},{"kind":"run","player":"o2","via":[[80,21]]}]},
+          {"id":"F03","title":"3号从界外传给2号","t":2,"holder":"o2","moves":{},"actions":[{"kind":"pass","player":"o3","target":"o2","start":[63,2],"end":[86,9]}]},
+          {"id":"F04","title":"发球人进场","t":3,"holder":"o2","moves":{"o3":[58,18]},"actions":[{"kind":"run","player":"o3","via":[[60,10]]}]},
+          {"id":"F05","title":"2号底角出手","t":4,"holder":null,"moves":{},"actions":[{"kind":"shot","player":"o2","goal":"default"}]}
+        ]
+      },
+      "steps": [
+        {"id":"S01","action":"在 390×844 触控视口新建半场。手工点选名单中每人后点画板空处放入指定点；若边缘处直接点放困难，先放入再触控移动到目标。设 o3 持球。","frameRefs":["F01"],"expectedResultIds":["V01"]},
+        {"id":"S02","action":"添加 F02 并按帧表移动 o4、o2。「新增无球掩护」明确选 o4／o2／d2，确认后给 o2 录制跑位经过点。","frameRefs":["F02"],"expectedResultIds":["V02"]},
+        {"id":"S03","action":"添加 F03，保持 o3 站在界外，确认传给 o2，核对「起点、终点与曲线」中的两端。添加 F04，把 o3 从 [63,2] 向左移 5 个旧百分点、向下移 16 个旧百分点至 [58,18]，再录入进场路径。界外时球衣可能视觉避让，触控起点取可见号码，拖动量取逻辑原点至目标的差。","frameRefs":["F03","F04"],"expectedResultIds":["V03","V04"]},
+        {"id":"S04","action":"添加 F05，让当前持球的 o2 投篮。预览 1.1、1.5、2.0 和 4.0 秒。","frameRefs":["F03","F05"],"expectedResultIds":["V05"]},
+        {"id":"S05","action":"正式保存，关闭该页后在相同浏览器配置重开。从「图片版」实际下载 F02 与 F03 单图 PNG，对照同帧回放。","frameRefs":["F02","F03"],"expectedResultIds":["V06"]}
+      ],
+      "expectedResults": [
+        {"id":"V01","assertion":"手机可从空白摆十人。o3 的逻辑点为 [63,2]，在上边线外，o3 是唯一持球者，其他九人场内。空白编辑器没有发球类型录入控件，本点验证逻辑坐标和实绘球路。"},
+        {"id":"V02","assertion":"F02 只有一个已确认的无球短墙，三个参与者匹配；o2 过 [80,21] 到 [86,9]；球权仍归 o3。短墙及号码能分别辨认。"},
+        {"id":"V03","assertion":"F03 球路起于上边线外的录入点，止于场内底角 o2，方向从界外入场；场线、两端及两人号码可定位。"},
+        {"id":"V04","assertion":"F04 o3 从上一帧界外点沿录入经过点入场，落在 [58,18]；不生成额外传球，o2 继续持球。"},
+        {"id":"V05","assertion":"1.1 秒为 o3 持球，1.5 秒球在空中且无人持球，2.0 秒 o2 接稳。F05 以右篮为逻辑终点，4.0 秒无持球。"},
+        {"id":"V06","assertion":"刷新后保留 5 帧、无球掩护三角色、界外出球端点和终结。F02、F03 下载为可解码 PNG，分别存在真墙和界外起手至底角的线路，画中无讲解和界面控件。"}
+      ]
+    },
+    {
+      "id": "NEW-03",
+      "scenarioName": "篮板后一传推进",
+      "scenarioCategory": "全场左攻转换进攻",
+      "title": "防守5号抢板，一传给防守2号快下并攻左篮",
+      "priority": "P0",
+      "requirementRefs": ["PRD4:A17", "PRD4:A20", "PRD4:A24", "PRD4:A31", "PRD4:A36", "COURT2:CB-R05", "COURT2:CB-R09"],
+      "testData": {
+        "court": "full", "direction": "left", "viewportCssPx": [1440, 900],
+        "timeMode": "duration", "durationInputsSeconds": [null,1.5,null,0.7],
+        "archive": {"name": "验收｜篮板一传左侧快攻", "category": "个人攻防", "tags": ["新建用例", "快攻"]},
+        "openingPositions": {"o1":[75,37],"o2":[89,67],"o3":[66,20],"o4":[61,75],"o5":[83,51],"d1":[70,42],"d2":[65,28],"d3":[57,64],"d4":[77,78],"d5":[88,52]},
+        "frames": [
+          {"id":"F01","title":"右篮附近争抢","t":0,"holder":null,"moves":{},"actions":[]},
+          {"id":"F02","title":"防守5号收下右篮篮板","t":1.5,"holder":"d5","moves":{"d5":[87,48],"d2":[58,25]},"actions":[{"kind":"rebound","player":"d5","goal":"right"}]},
+          {"id":"F03","title":"一传找左侧快下2号","t":2.5,"holder":"d2","moves":{"d2":[34,26]},"actions":[{"kind":"run","player":"d2","via":[[46,22]]},{"kind":"pass","player":"d5","target":"d2"}]},
+          {"id":"F04","title":"快下2号冲左篮终结","t":3.2,"holder":null,"moves":{"d2":[17,49]},"actions":[{"kind":"shot","player":"d2","goal":"default"}]}
+        ]
+      },
+      "steps": [
+        {"id":"S01","action":"新建全场，在开始布阵前选择进攻篮筐「左端」。布置十人，F01 保持无持球。","frameRefs":["F01"],"expectedResultIds":["V01"]},
+        {"id":"S02","action":"录入 F02。「路线与其他动作 → 抢篮板」选 d5，将动作篮筐设为「固定右端」。添加 F03，编排 d2 快下跑位与 d5→d2 一传。","frameRefs":["F02","F03"],"expectedResultIds":["V02","V03"]},
+        {"id":"S03","action":"添加 F04 移动 d2 再选投篮，动作篮筐选「默认进攻篮筐」。在「时间（选填）」切到过渡用时，按测试数据填段时长。打开预览。","frameRefs":["F01","F02","F03","F04"],"expectedResultIds":["V04","V05"]},
+        {"id":"S04","action":"第一次正式保存留空名称并选择分类。确认被拦截后，在同一弹窗补入名称和标签，再确认。回到「我的战术」通过标题及标签查找并播放，刷新后查看三种战术版本。","frameRefs":["F02","F03","F04"],"expectedResultIds":["V06"]}
+      ],
+      "expectedResults": [
+        {"id":"V01","assertion":"为全场左攻、两侧各一篮、十人；新建记录的进攻篮筐为 left，F01 无持球。"},
+        {"id":"V02","assertion":"F02 篮板球路从右篮出发并终止于 d5，固定目标方向为 right；F02 落定时只有 d5 持球。"},
+        {"id":"V03","assertion":"F03 d2 的快下折线经过 [46,22]，一传是 d5→d2，出球和传接状态顺序正确。F03 落定时由 d2 持球。"},
+        {"id":"V04","assertion":"F04 出手球路从 d2 的终结点发起，逻辑终点是左篮，帧末无持球。正式坐标切到 CB-R01 后右篮为 (26.425,7.5) 米、左篮为 (1.575,7.5) 米。"},
+        {"id":"V05","assertion":"预览逐帧时间为 [0,1.5,2.5,3.2] 秒，总长 3.2 秒，空白中段用时 1.0 秒。F01 至 F04 帧末球权依次为 [null,d5,d2,null]。"},
+        {"id":"V06","assertion":"名称为空显示就地错误且无正式条目；补齐后只产生一条正式记录。刷新后能按标题及标签找到，图片、步骤、文字的篮板、传球和投篮依序对应。"}
+      ]
+    },
+    {
+      "id": "NEW-04",
+      "scenarioName": "二三联防随球轮转",
+      "scenarioCategory": "半场区域防守和进攻钟",
+      "title": "侧翼传球触发两人补位并验证跳填进攻钟",
+      "priority": "P1",
+      "requirementRefs": ["PRD4:A23", "PRD4:A32", "PRD4:A33", "PRD4:A40", "PRD4:A50", "COMP1:R6"],
+      "testData": {
+        "court": "half", "direction": "right", "viewportCssPx": [1440, 900],
+        "timeMode": "clock", "clockInputsSeconds": [24,23,null,19],
+        "archive": {"name": "验收｜二三联防转侧轮转", "category": "区域防守", "tags": ["新建用例", "二三联防"]},
+        "openingPositions": {"o1":[42,50],"o2":[61,18],"o3":[58,80],"o4":[82,24],"o5":[81,76],"d1":[58,39],"d2":[58,62],"d3":[75,26],"d4":[77,50],"d5":[75,74]},
+        "frames": [
+          {"id":"F01","title":"两上线三下线","t":0,"holder":"o1","moves":{},"actions":[]},
+          {"id":"F02","title":"球转到2号所在侧翼","t":1,"holder":"o2","moves":{},"actions":[{"kind":"pass","player":"o1","target":"o2"}]},
+          {"id":"F03","title":"上线扑防，中路补位","t":3,"holder":"o2","moves":{"d1":[64,23],"d4":[69,40]},"actions":[{"kind":"defend","player":"d1","via":[[61,30]]},{"kind":"defend","player":"d4","via":[[74,44]]}],"note":"球转向进攻2号后，防守1号扑侧翼，防守4号补到中路。"},
+          {"id":"F04","title":"下线回收护筐","t":5,"holder":"o2","moves":{"d5":[79,65]},"actions":[{"kind":"defend","player":"d5","via":[[77,70]]}]}
+        ]
+      },
+      "steps": [
+        {"id":"S01","action":"新建半场，按表摆 2–3 阵形并设 o1 持球。添加 F02，录入传球 o1→o2。","frameRefs":["F01","F02"],"expectedResultIds":["V01"]},
+        {"id":"S02","action":"分别添加 F03、F04 并录入「调整对位」及途经点。给 F03 填教练讲解。","frameRefs":["F03","F04"],"expectedResultIds":["V02"]},
+        {"id":"S03","action":"选 24 秒进攻钟编排。先输 [24,24,留空,19] 并尝试预览，核对提示。把第二帧改为 23，第三帧留空，重新预览并用 0.1 秒步进。","frameRefs":["F01","F02","F03","F04"],"expectedResultIds":["V03","V04"]},
+        {"id":"S04","action":"正式保存后在回放切到只看防守线路。在步骤版点击 F03 跳转回画面并记录时刻，然后刷新，重开同名战术的文字版及编辑器时间面板。","frameRefs":["F02","F03","F04"],"expectedResultIds":["V05","V06"]}
+      ],
+      "expectedResults": [
+        {"id":"V01","assertion":"两名上线用 d1、d2，三名下线用 d3–d5；F01 由 o1 持球，F02 只有一次传球并于帧末由 o2 持球。"},
+        {"id":"V02","assertion":"F03 画出 d1、d4 两条不同的防守路径，起点、折点和落点各自匹配；F04 是 d5 回收。F03、F04 球权仍是 o2，没有额外球路。"},
+        {"id":"V03","assertion":"第二帧与第一帧同为 24 时，第二帧有递减错误并拦截进入预览；修正为 23 后错误消失，可以预览与保存。"},
+        {"id":"V04","assertion":"实际帧时刻为 [0,1,3,5] 秒；F03 进攻钟为 21 秒，步进一步到 t=3.1 时为 20.9 秒。留空帧是均分读数区间。"},
+        {"id":"V05","assertion":"只看防守线路时保留 d1、d4、d5 的对应路线，F02 的进攻传球线被隐藏；十人均显示，o2 的持球提示和步骤时刻不受过滤影响。"},
+        {"id":"V06","assertion":"刷新后读数、空白输入、时间轴与 F03 讲解持久化。步骤点击 F03 跳到 3.0 秒，说明和回放中的角色一致。"}
+      ]
+    },
+    {
+      "id": "NEW-05",
+      "scenarioName": "传球线路抢断后反击",
+      "scenarioCategory": "全场跨队球权事件",
+      "title": "精确录入抢断接触时刻，接管后分帧反击",
+      "priority": "P0",
+      "requirementRefs": ["PRD4:A09", "PRD4:A17", "PRD4:A39", "COMP1:R3", "COMP1:R7", "COURT2:CB-R05–CB-R07"],
+      "testData": {
+        "court": "full", "direction": "right", "viewportCssPx": [1440, 900],
+        "timeMode": "auto",
+        "archive": {"name": "验收｜断传接管右侧反击", "category": "个人攻防", "tags": ["新建用例", "抢断"]},
+        "openingPositions": {"o1":[59,48],"o2":[69,20],"o3":[64,79],"o4":[45,79],"o5":[37,47],"d1":[65,47],"d2":[60,25],"d3":[54,82],"d4":[38,43],"d5":[51,69]},
+        "frames": [
+          {"id":"F01","title":"进攻1号准备转移","t":0,"holder":"o1","moves":{},"actions":[]},
+          {"id":"F02","title":"防守5号切断向4号的传球","t":1,"holder":"d5","moves":{"d5":[53,62]},"actions":[],"ballEvent":{"kind":"interception","from":"o1","intendedTarget":"o4","target":"d5","origin":[59,48],"impact":[53,62],"releasePercent":20,"contactPercent":70,"result":"possession"}},
+          {"id":"F03","title":"防守方转换推进","t":2,"holder":"d5","moves":{"d5":[69,56],"d2":[76,31]},"actions":[{"kind":"dribble","player":"d5","via":[[61,61]]},{"kind":"run","player":"d2","via":[[70,28]]}]},
+          {"id":"F04","title":"防守2号接右侧分球","t":3,"holder":"d2","moves":{"d2":[80,33]},"actions":[{"kind":"pass","player":"d5","target":"d2"}]},
+          {"id":"F05","title":"防守2号攻右篮","t":4,"holder":null,"moves":{"d2":[85,46]},"actions":[{"kind":"shot","player":"d2","goal":"right"}]}
+        ],
+        "eventSamples": [
+          {"t":0.1,"holder":"o1","flying":false},
+          {"t":0.2,"holder":null,"flying":true,"ballPoint":[59,48]},
+          {"t":0.5,"holder":null,"flying":true},
+          {"t":0.699,"holder":null,"flying":true},
+          {"t":0.7,"holder":"d5","flying":false},
+          {"t":0.8,"holder":"d5","flying":false},
+          {"t":1,"holder":"d5","flying":false}
+        ]
+      },
+      "steps": [
+        {"id":"S01","action":"新建全场右攻，布置十人，设 o1 持球并添加 F02。先在普通「传球」里选择 o1，检查接球名单，随后取消。","frameRefs":["F01","F02"],"expectedResultIds":["V01"]},
+        {"id":"S02","action":"移动 d5 至 F02 落点。「抢断与封盖 → 抢断」录入 F02 的 ballEvent，查看放球前、飞行中、接触时和帧末，确认。","frameRefs":["F02"],"expectedResultIds":["V02"]},
+        {"id":"S03","action":"添加 F03、F04、F05。按帧表分别填运球与快下、d5→d2 传球、d2 的固定右端出手。","frameRefs":["F03","F04","F05"],"expectedResultIds":["V03"]},
+        {"id":"S04","action":"预览并按 eventSamples 定位。0.699 秒用可达毫秒的滑块值或时间轴求值取证；从 0.6 秒按 0.1 秒步进到 0.7，再返回 0.6。","frameRefs":["F01","F02"],"expectedResultIds":["V04"]},
+        {"id":"S05","action":"正式保存、刷新，重开 F02 的图片和步骤；实际下载对应 PNG，再查看 F05。","frameRefs":["F02","F05"],"expectedResultIds":["V05","V06"]}
+      ],
+      "expectedResults": [
+        {"id":"V01","assertion":"普通传球的接球菜单只列 o1 的同队可用球员，d5 不可选。添加帧尚未录入事件时仍继承 o1。"},
+        {"id":"V02","assertion":"F02 只有一项权威抢断记录；出球人 o1，原拟接球人 o4，抢断人 d5；接触点 [53,62]。确认后帧末 d5 接管。"},
+        {"id":"V03","assertion":"F03 运球时持球环随 d5 推进，F04 传到同队 d2，F05 d2 投向右篮并结束持球。这些过渡不重新触发 F02 的抢断。"},
+        {"id":"V04","assertion":"eventSamples 的持球人、飞球状态逐点吻合。接管发生在 0.700 秒，0.699 秒仍无接球人；0.1 秒步进与同时间滑块一致。短箭头允许缩进，接触锚点按球场投影量。"},
+        {"id":"V05","assertion":"刷新后保持 5 帧、原拟接球者、接触结果与事件坐标。图片和 PNG 只有单一抢断轨迹及其接触提示，无普通传球叠层；步骤说明指出 d5 接管。"},
+        {"id":"V06","assertion":"F05 固定右篮与实际右圈吻合，帧末无持球；正式内容仍可从个人工作台搜索和回放。"}
+      ]
+    },
+    {
+      "id": "NEW-06",
+      "scenarioName": "协防封盖后死球",
+      "scenarioCategory": "半场护筐和无持球事件",
+      "title": "录入固定封盖接触点，修正无效事件时点并验证恢复",
+      "priority": "P0",
+      "requirementRefs": ["PRD4:A17", "PRD4:A37", "PRD4:A40", "COMP1:R3", "COMP1:R7", "COURT2:CB-R05–CB-R07"],
+      "testData": {
+        "court": "half", "direction": "right", "viewportCssPx": [1440, 900],
+        "timeMode": "auto",
+        "archive": {"name": "验收｜协防封盖死球", "category": "人盯人防守", "tags": ["新建用例", "封盖"]},
+        "openingPositions": {"o1":[43,30],"o2":[65,53],"o3":[52,79],"o4":[63,22],"o5":[80,30],"d1":[48,36],"d2":[67,59],"d3":[73,47],"d4":[71,24],"d5":[83,36]},
+        "frames": [
+          {"id":"F01","title":"进攻2号准备出手","t":0,"holder":"o2","moves":{},"actions":[]},
+          {"id":"F02","title":"防守3号协防封盖","t":1,"holder":null,"moves":{"d3":[74,51]},"actions":[],"ballEvent":{"kind":"block","from":"o2","target":"d3","origin":[65,53],"impact":[75,51],"control":[71,42],"releasePercent":30,"contactPercent":80,"result":"dead"}},
+          {"id":"F03","title":"死球后防守回位","t":2,"holder":null,"moves":{"d3":[71,65]},"actions":[{"kind":"defend","player":"d3","via":[[72,59]]}]}
+        ],
+        "invalidEventInput":{"releasePercent":80,"contactPercent":60},
+        "eventSamples":[
+          {"t":0.2,"holder":"o2","flying":false},
+          {"t":0.3,"holder":null,"flying":true,"ballPoint":[65,53]},
+          {"t":0.5,"holder":null,"flying":true},
+          {"t":0.799,"holder":null,"flying":true},
+          {"t":0.8,"holder":null,"flying":false},
+          {"t":0.9,"holder":null,"flying":false},
+          {"t":1,"holder":null,"flying":false},
+          {"t":2,"holder":null,"flying":false}
+        ]
+      },
+      "steps": [
+        {"id":"S01","action":"从空白新建半场并布阵，o2 持球。添加 F02 并移动 d3 至 [74,51]，封盖接触点将在后续按独立坐标录入。","frameRefs":["F01","F02"],"expectedResultIds":["V01"]},
+        {"id":"S02","action":"打开「抢断与封盖 → 封盖」，填出手人、封盖人、两端点，展开球路详情填控制点，接触结果选「停在接触点或死球」。先输入放球 80%、接触 60%，尝试预览或确认。","frameRefs":["F02"],"expectedResultIds":["V02"]},
+        {"id":"S03","action":"改成放球 30%、接触 80%，逐个检查四个事件预览阶段后确认。添加 F03，录入 d3 的回位线路。","frameRefs":["F02","F03"],"expectedResultIds":["V03"]},
+        {"id":"S04","action":"从头预览，依 eventSamples 定位；用 0.1 秒步进跨过 0.8 秒，并检查步骤卡。","frameRefs":["F01","F02","F03"],"expectedResultIds":["V04","V05"]},
+        {"id":"S05","action":"正式保存。从编辑入口恢复 F02，记录 F02 的当前事件字段，打开事件并原样确认，核对编辑器或保存态中的同一份事件。刷新后回编辑器逐字段比对，再检查正式回放和步骤版。","frameRefs":["F02","F03"],"expectedResultIds":["V06"]}
+      ],
+      "expectedResults": [
+        {"id":"V01","assertion":"第一帧 o2 持球，第二帧添加后尚未录入封盖时仍是 o2。d3 移动没有自行生成投篮、封盖或球权变化。"},
+        {"id":"V02","assertion":"放球时点晚于接触时点时，界面提示核对时点，事件预览与确认不可用。当前帧未写入球事件，原持球人不变。"},
+        {"id":"V03","assertion":"时点修正后可确认，F02 仅有一个封盖事件，起点 [65,53]、控制点 [71,42]、接触点 [75,51]；帧末无持球，F03 继承无持球。"},
+        {"id":"V04","assertion":"eventSamples 逐点通过。0.799 秒仍处于飞行段并接近接触点，0.8 秒后无飞球且无持球；d3 只封盖不接管。"},
+        {"id":"V05","assertion":"接触提示与录入位置对齐，球路终止于接触点，回放和静态图都没有额外指向篮筐的普通投篮线。步骤写出出手人、封盖人和无持球结果。"},
+        {"id":"V06","assertion":"原样确认及刷新后，接触位置、显式控制点、30%／80% 时点和死球结果完全相同。正式回放仍能打开，第三帧保留回位动作且无持球。"}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,281 @@
+{
+  "schemaVersion": "1.0.0",
+  "suiteId": "playlines-playback-presentation",
+  "title": "Playlines 战术播放、演示与跨端兼容性用例",
+  "language": "zh-CN",
+  "status": "designed",
+  "scope": "普通回放、演示模式、桌面 Web、手机竖屏与横屏。覆盖正式个人战术、产品自带教学、实战案例和专用长时布局夹具。",
+  "references": [
+    {"id":"PRD4","path":"../Playlines 篮球战术板产品需求规格 v4.0.html"},
+    {"id":"RESP","path":"战术演示响应式改版 Spec v1.0.md"},
+    {"id":"COURT","path":"Playlines 篮球场比例修正产品需求规格 v2.0.md"},
+    {"id":"COURTTEST","path":"Playlines 篮球场比例修正测试用例 v2.0.md"},
+    {"id":"ACTUAL","path":"court-v2-acceptance.md"},
+    {"id":"NEW","path":"Playlines 新建个人战术测试用例 v1.0.json"},
+    {"id":"RELEASE","path":"../content/competition/import-manifest.json"},
+    {"id":"FIX","path":"../tests/court-fixtures.mjs"}
+  ],
+  "environments": {
+    "D": {"browser":"Chromium desktop","viewportCssPx":[1440,900],"input":"鼠标和键盘"},
+    "P": {"browser":"Chromium mobile touch","viewportCssPx":[390,844],"input":"触控","orientation":"portrait"},
+    "L": {"browser":"Chromium mobile touch","viewportCssPx":[844,390],"input":"触控","orientation":"landscape"},
+    "Pmin": {"browser":"Chromium mobile touch","viewportCssPx":[320,568],"input":"触控","orientation":"portrait"},
+    "Pwide": {"browser":"Chromium mobile touch","viewportCssPx":[430,932],"input":"触控","orientation":"portrait"},
+    "Lmin": {"browser":"Chromium mobile touch","viewportCssPx":[568,240],"input":"触控","orientation":"landscape"},
+    "L620": {"browser":"Chromium mobile touch","viewportCssPx":[620,250],"input":"触控","orientation":"landscape"},
+    "L650": {"browser":"Chromium mobile touch","viewportCssPx":[650,292],"input":"触控","orientation":"landscape"},
+    "L750": {"browser":"Chromium mobile touch","viewportCssPx":[750,292],"input":"触控","orientation":"landscape"},
+    "CROT": {"browser":"Chromium mobile touch","viewportCssPx":[390,844],"rotatedViewportCssPx":[844,390],"input":"同一页改变视口方向并实际触控"},
+    "IOS": {"browser":"iOS Safari","viewportCssPx":null,"input":"系统旋转与实际触控","mode":"物理 iPhone 或 iOS Safari 模拟器，记录 visualViewport 和设备类型"}
+  },
+  "fixtures": {
+    "N01": {"source":"ui-authored-formal","caseId":"NEW-01","court":"half","direction":"right","durationS":3},
+    "N02": {"source":"ui-authored-formal","caseId":"NEW-02","court":"half","direction":"right","durationS":4},
+    "N03": {"source":"ui-authored-formal","caseId":"NEW-03","court":"full","direction":"left","durationS":3.2},
+    "N04": {"source":"ui-authored-formal","caseId":"NEW-04","court":"half","direction":"right","durationS":5},
+    "N05": {"source":"ui-authored-formal","caseId":"NEW-05","court":"full","direction":"right","durationS":4},
+    "N06": {"source":"ui-authored-formal","caseId":"NEW-06","court":"half","direction":"right","durationS":2},
+    "ROLL": {"source":"built-in-teaching","playId":"roll","court":"half","direction":"right","playerEntry":"教学库的挡拆顺下","nodesS":[0,1.2,2.8,4.2,5.4],"holders":["o1","o1","o1","o4",null]},
+    "WNBA": {"source":"release-teaching","playId":"wnba-inbound-lane-jump","court":"full","direction":"right","eventFrameId":"wnba-inbound-lane-jump-07","releaseS":3.66,"contactS":4.1,"eventEndS":4.3,"durationS":7.2},
+    "FR": {"source":"release-teaching","playId":"fiba-france-hedge-recover-block","court":"half","direction":"right","eventFrameId":"fiba-france-hedge-recover-block-12","releaseS":4.89,"contactS":5.16,"eventEndS":5.25,"durationS":5.25},
+    "F1HR": {"source":"test-only","playId":"court-f1-half-right","court":"half","direction":"right","nodesS":[0,3,6,9,12]},
+    "F1HL": {"source":"test-only","playId":"court-f1-half-left","court":"half","direction":"left","nodesS":[0,3,6,9,12]},
+    "F1FL": {"source":"test-only","playId":"court-f1-full-left","court":"full","direction":"left","nodesS":[0,3,6,9,12]},
+    "F1FR": {"source":"test-only","playId":"court-f1-full-right","court":"full","direction":"right","nodesS":[0,3,6,9,12]}
+  },
+  "executionContract": {
+    "matrixExpansion": "对每个 run 的 environmentIds 与 fixtureSets 做笛卡尔积。一个 fixtureSet 是一轮中依顺序使用的多个样本。各组合须逐步执行并核对该用例的全部 expectedResults，回报 caseId、runId、环境 ID、样本组及 checkpointId。",
+    "sourceRules": [
+      "N01–N06 用当前候选版本从空白画板经 UI 正式保存的 NEW 作品；按实际作品 ID、分支和帧序关联，明确记录来源。",
+      "ROLL 从教学库的自带示例进入普通回放。WNBA、FR 取当前发布清单在应用里加载的校订后数据，使用稳定 ID 定位。教学的「查看演示」链接进入普通播放器，只有实际操作播放器内的「演示模式」才算演示。",
+      "F1 仅用于本文件明确引用的长时播放和布局，按既有测试夹具的方式临时注册；不用于证明用户新建或个人正式保存。",
+      "在独立测试配置中建立并留存个人正式夹具。需要新上下文时可使用同候选、经 UI 完成的实际个人正式记录启用隔离测试，仅复用记录本身，指定首开用例执行前确保该战术无旧播放器设置。"
+    ],
+    "tolerances": {
+      "ordinaryTimeS":0.002,
+      "eventSeekTimeSExclusive":0.0005,
+      "fieldAspectRelativeError":0.01,
+      "svgAxisScaleRelativeError":0.01,
+      "visualOverflowCssPx":1,
+      "courtFitCssPx":2,
+      "touchButtonMinCssPx":[44,44],
+      "touchSliderMinHeightCssPx":44,
+      "logicalAnchorMinToleranceM":0.05
+    },
+    "measurement": [
+      "逻辑坐标按 CB-R04 将旧百分比映射到米制比赛区，实绘锚点允许 max(0.05 m，1 CSS px 换算米数) 的误差。经指针创作的作品先验实际存储点距 JSON 每轴 ≤0.3 个旧百分点，绘制精度再以同候选作品的实际存储点为基准。同一时刻比较十名球员逻辑锚点、动作、球权、帧与说明；显示号码的避让不改逻辑位置。",
+      "以场线内缘量全场 28∶15，以中线轴至底线内缘量半场 14∶15。用可视区实际裁切和 SVG 屏幕变换验证，留白和外层卡片宽高不可当作比赛区。证据记录实际 visualViewport、播放器可用区域、四角、控件位置和触控命中。",
+      "飞球验收先开「显示球」。读 1 毫秒步距的进度滑块；事件接触点前后各自判定球权。允许从页面正式数据只读调用时间轴精确采样，同时取真实 UI 进度、飞球图元和持球提示。",
+      "播放速率在同一可见前台记录单调墙钟与演示进度，采用候选已有的等效时钟测试或采样。暂停时用实际经过 ≥200 ms 验证定格。生命周期首尾、旋转、恢复、文件下载保留截图或轨迹。",
+      "过关需满足每个检查点的全部条件。保留原 JSON 的优先级，P0 与 P1 均须通过。记录 FAIL、BLOCKED 和漏项，任何此类情况均不得汇报全量通过。"
+    ]
+  },
+  "cases": [
+    {
+      "id":"PLAY-01","scenarioName":"首次打开、暂停续播与重播","scenarioCategory":"普通回放生命周期","title":"从个人列表进入全场左攻回放并到达两端边界","priority":"P0",
+      "requirementRefs":["PRD4:A08","PRD4:A13","PRD4:A24"],
+      "runs":[{"id":"standard","environmentIds":["D","P","L"],"fixtureSets":[["N03"]]}],
+      "testData":{"durationS":3.2,"openingHolder":null,"speed":1,"stepS":1,"nearEndS":3,"pauseMinWallMs":200},
+      "steps":[
+        {"id":"S01","action":"清洁播放配置下由「我的战术」点正式作品卡进入，记录开场与两个方向按钮。","expectedResultIds":["V01"]},
+        {"id":"S02","action":"点播放，进度超过 0.2 秒后暂停，记录当前帧、时间和球权；保持前台至少 200 ms，再续播。","expectedResultIds":["V02"]},
+        {"id":"S03","action":"停止后滑到 t=3.0，步长 1 秒，点下一步再重播。","expectedResultIds":["V03","V04"]}
+      ],
+      "expectedResults":[
+        {"id":"V01","assertion":"首开停在 0.000 秒且未自动播放，总长 3.2 秒，场型全场左攻，F01 无持球、十人齐全，上一步按钮禁用。","evidence":["开场截图","滑块与按钮状态"]},
+        {"id":"V02","assertion":"播放后时间增长，暂停 ≥200 ms 时滑块、角色位置、球权和说明保持同一值。继续从刚才位置前进且不回零。","evidence":["时序采样","暂停前后状态"]},
+        {"id":"V03","assertion":"3.0 秒加 1 秒钳制到 3.2 秒，F04 左篮投篮、无持球，下一步禁用，播放按钮变为重播。","evidence":["末帧状态","篮点和按钮记录"]},
+        {"id":"V04","assertion":"重播使用同一作品起始位置，进度进入开头并前进，初始十人和首帧与首次打开一致。","evidence":["点击轨迹","回零和再前进时间"]}
+      ]
+    },
+    {
+      "id":"PLAY-02","scenarioName":"精确定位与倍速","scenarioCategory":"普通回放进度和关键帧","title":"六种步长、按帧定位以及同一时刻的画面一致性","priority":"P0",
+      "requirementRefs":["PRD4:A09","PRD4:A10","PRD4:A11","PRD4:A14","PRD4:A15"],
+      "runs":[{"id":"standard","environmentIds":["D","P","L"],"fixtureSets":[["ROLL"]]}],
+      "testData":{"baseS":2.4,"stepSizesS":[0.1,0.2,0.3,0.5,0.8,1],"expectedNextS":[2.5,2.6,2.7,2.9,3.2,3.4],"prevNodeS":1.2,"nextNodeS":2.8,"movementSamplesS":[3.3,3.4,3.5],"speeds":[0.5,1.5]},
+      "steps":[
+        {"id":"S01","action":"打开挡拆顺下，滑到 2.4 秒，选择「按时间」，逐个切换六档，每次前进再后退。","expectedResultIds":["V01"]},
+        {"id":"S02","action":"从 2.4 秒切换到「按关键帧」，各做一次前、后定位，并直接选同一目标帧。","expectedResultIds":["V02"]},
+        {"id":"S03","action":"回到按时间，从 3.2 秒以 0.1 秒前进三次再后退，滑块也定位到 3.4 秒。连续播放并暂停，读取停留时间后再用滑块重到该时间。","expectedResultIds":["V03","V04"]},
+        {"id":"S04","action":"各测试 0.5×、1.5× 的前台播放进度，暂停后从同一 t=2.4 秒配置 0.2 秒步长并单步。","expectedResultIds":["V05"]}
+      ],
+      "expectedResults":[
+        {"id":"V01","assertion":"修改步长本身不改时刻；六档分别到 [2.5,2.6,2.7,2.9,3.2,3.4]，每次后退都回 2.4 秒。","evidence":["逐次滑块值"]},
+        {"id":"V02","assertion":"从 2.4 秒按帧下一步到 2.8 秒，从 2.4 秒按帧上一步到 1.2 秒。与直接选同一帧的十人、球权和讲解一致。","evidence":["定位输入和状态对照"]},
+        {"id":"V03","assertion":"3.3／3.4／3.5 秒 o4 的逻辑 X 严格递增，回退及滑块重到 3.4 秒时十人逻辑锚点、球权、路线和讲解一致。","evidence":["三个逻辑坐标采样","3.4 秒两入口截图"]},
+        {"id":"V04","assertion":"连续播放暂停后的实际滑块时刻，重新通过滑块访问时出现相同帧、球权、路线、球员锚点和场外说明。","evidence":["两个入口时刻及状态快照"]},
+        {"id":"V05","assertion":"0.5× 和 1.5× 实际演示速率与所选值误差各 ≤0.15×，测量区间处于前台并避开首尾；两个倍速下 0.2 秒步进都从 2.4 到 2.6 秒。","evidence":["单调墙钟与进度对","步进结果"]}
+      ]
+    },
+    {
+      "id":"PLAY-03","scenarioName":"界外传球回放","scenarioCategory":"普通回放球权与路线","title":"比较出手前、飞行中、接球后和进场线路","priority":"P0",
+      "requirementRefs":["PRD4:A17","PRD4:A18","COURT:CB-R04","COURT:CB-R06"],
+      "runs":[{"id":"standard","environmentIds":["D","P","L"],"fixtureSets":[["N02"]]}],
+      "testData":{"samples":[{"t":1.1,"holder":"o3","flying":false},{"t":1.5,"holder":null,"flying":true,"ballPointLegacyPct":[71.625,4.625]},{"t":2,"holder":"o2","flying":false}],"passStartLegacyPct":[63,2],"passEndLegacyPct":[86,9]},
+      "steps":[
+        {"id":"S01","action":"打开正式边线球回放。开启「显示球」，定位 F03，量上边线和球路两端。","expectedResultIds":["V01"]},
+        {"id":"S02","action":"分别定位 1.1、1.5、2.0 秒，读取球、亮环和文字。","expectedResultIds":["V02","V03"]},
+        {"id":"S03","action":"关「显示球」并重复样本，再回到 F04 检查发球人进场。","expectedResultIds":["V04"]}
+      ],
+      "expectedResults":[
+        {"id":"V01","assertion":"F03 是从上边线外到场内的 o3→o2 传球，实际球路起终点与 JSON 独立投影吻合，线路、球员和边线可辨。","evidence":["F03 截图","端点量测"]},
+        {"id":"V02","assertion":"样本前／中／后的持球依次是 o3／空／o2，只有 1.5 秒是飞球。文字、亮环与逻辑球权相符。","evidence":["三点 UI 与时间轴"]},
+        {"id":"V03","assertion":"1.5 秒的实际飞球中心约为旧坐标 [71.625,4.625] 经 CB-R04 投影。3 个采样的帧时刻各自准确，同屏球员始终两队各五。","evidence":["飞球中心","10 个球员 ID"]},
+        {"id":"V04","assertion":"关闭显示球后飞球图元隐藏，逻辑球权与线路语义保持；F04 o3 从界外进场到 [58,18]，o2 维持球权。","evidence":["开关对照","F04 进场线"]}
+      ]
+    },
+    {
+      "id":"PLAY-04","scenarioName":"攻防情景与线路筛选","scenarioCategory":"普通回放情景切换","title":"切换挡拆反应并验证线路过滤不改球权","priority":"P0",
+      "requirementRefs":["PRD4:A19","PRD4:A23","PRD4:A49","PRD4:A51"],
+      "runs":[{"id":"standard","environmentIds":["D","P","L"],"fixtureSets":[["N01","N04"]]}],
+      "steps":[
+        {"id":"S01","action":"打开 N01 主情景，设 0.3 秒步长，停在 2.0 秒并切换「绕后后干拔」。","expectedResultIds":["V01"]},
+        {"id":"S02","action":"定位两个情景的 1、2、3 秒，核对共同掩护和各自防守、终结。","expectedResultIds":["V02"]},
+        {"id":"S03","action":"打开 N04，分别在 t=1、3、5 秒切换全部／进攻／防守线路。","expectedResultIds":["V03","V04"]}
+      ],
+      "expectedResults":[
+        {"id":"V01","assertion":"跨情景切换暂停并回 0.0 秒，新情景开场有相同十人和 o1 球权，0.3 秒步长保持。","evidence":["切换前后状态"]},
+        {"id":"V02","assertion":"两个情景 t=1 均有 o4 掩护 o1、对应 d1。主情景 t=2 挤过、t=3 o4 接球，绕后情景 t=2 绕后、t=3 o1 干拔且无持球。","evidence":["同时间分支图与角色"]},
+        {"id":"V03","assertion":"N04 t=1 进攻线路有 o1→o2，防守筛选隐藏该线；t=3 d1、d4 和 t=5 d5 的防守路径只在包含防守的筛选可见。","evidence":["筛选前后实际路径"]},
+        {"id":"V04","assertion":"线路切换不改当前帧时刻、十人逻辑点、o2 的持球与进攻钟；恢复全部时原线路回来。","evidence":["过滤前后逻辑快照"]}
+      ]
+    },
+    {
+      "id":"PLAY-05","scenarioName":"进攻钟与播放设置恢复","scenarioCategory":"普通回放个人设置和持久化","title":"刷新、返回重开及不同作品独立保存时刻和设置","priority":"P1",
+      "requirementRefs":["PRD4:A12","PRD4:A16","PRD4:A32","PRD4:A34","PRD4:A46"],
+      "runs":[{"id":"standard","environmentIds":["D","P","L"],"fixtureSets":[["N04","N03"]]}],
+      "testData":{"clockInputsS":[24,23,null,19],"nodesS":[0,1,3,5],"targetA":{"t":3.1,"clock":20.9,"step":0.1,"speed":1.5,"filter":"defense","mode":"time"},"targetB":{"t":1.5,"step":0.8,"speed":0.5,"filter":"all","mode":"frames"}},
+      "steps":[
+        {"id":"S01","action":"N04 从步骤版跳 F03 到 3.0 秒，设 0.1 秒、1.5×、防守线路和按时间，单步至 3.1 秒。","expectedResultIds":["V01"]},
+        {"id":"S02","action":"在同源和同浏览器配置刷新。重新从「我的战术」打开同一正式记录。","expectedResultIds":["V02"]},
+        {"id":"S03","action":"进入 N03，按目标 B 设时间、步长、倍速和定位，返回个人列表。分别重开 N04、N03。","expectedResultIds":["V03","V04"]}
+      ],
+      "expectedResults":[
+        {"id":"V01","assertion":"步骤定位 F03 为 3.0 秒、进攻钟 21.0；下一步为 3.1 秒、进攻钟 20.9，o2 持球，F03 的补位说明与画面对应。","evidence":["时钟及踏点"]},
+        {"id":"V02","assertion":"刷新和列表重开后恢复 N04 的 3.1 秒与目标 A 配置、进攻钟及同一作品说明，停在暂停的普通回放。","evidence":["两条恢复路径状态"]},
+        {"id":"V03","assertion":"N03 读回 1.5 秒、0.8 秒步长、0.5×、双队线路与按关键帧，过渡用时总长 3.2 秒且没有虚构进攻钟读数。","evidence":["N03 设置与计时区"]},
+        {"id":"V04","assertion":"N03 的变更没有覆盖 N04 的目标 A，两个正式记录可由列表分别检索及打开，时间设置按实际战术 ID 独立。","evidence":["两记录与设置对照"]}
+      ]
+    },
+    {
+      "id":"PLAY-06","scenarioName":"接触事件的精确回放","scenarioCategory":"普通回放实战与个人事件","title":"同一播放器准确区分抢断接管、封盖死球与前一毫秒","priority":"P0",
+      "requirementRefs":["PRD4:A17","COURT:CB-R05","COURT:CB-R06","COURTTEST:CB-T10"],
+      "runs":[{"id":"standard","environmentIds":["D","P","L"],"fixtureSets":[["WNBA","FR","N05","N06"]]}],
+      "testData":{"releaseSamplesS":{"WNBA":[3.659,3.66,4.099,4.1,4.3],"FR":[4.889,4.89,5.159,5.16,5.25]},"personalSamplesSource":"NEW-05/NEW-06.eventSamples"},
+      "steps":[
+        {"id":"S01","action":"在教学库分别打开 WNBA 抢断与法国封盖，开启显示球，按 releaseSamplesS 定位。","expectedResultIds":["V01","V02"]},
+        {"id":"S02","action":"再打开 N05 与 N06 的正式回放，开启显示球，逐项比对原 NEW 事件样本并从 0.6 或 0.7 秒做 0.1 秒步进。","expectedResultIds":["V03"]},
+        {"id":"S03","action":"暂停在各自事件帧与相邻帧，核对事件标记、路线和讲解。","expectedResultIds":["V04"]}
+      ],
+      "expectedResults":[
+        {"id":"V01","assertion":"WNBA t3.659 o1 持球，3.660 和 4.099 飞行且无持球，4.100 与 4.300 由 d5 持球且无飞球。","evidence":["5 个精确时点实际值","状态"]},
+        {"id":"V02","assertion":"法国 t4.889 o2 持球，4.890 和 5.159 飞行无持球，5.160 与 5.250 无飞球、无持球。","evidence":["5 个精确时点实际值","状态"]},
+        {"id":"V03","assertion":"N05、N06 的每项 eventSamples 与动画一致，分别在 0.700 接管与 0.800 封盖死球，步进与滑块到同一时刻状态相同。","evidence":["采样矩阵","按钮输入记录"]},
+        {"id":"V04","assertion":"四个事件帧各有一套权威事件路线和接触提示，附近未叠加普通传球或普通出手。接触点和参与者按实际图元、说明和结构相符。","evidence":["4 帧截图和接触锚点"]}
+      ]
+    },
+    {
+      "id":"PLAY-07","scenarioName":"播放、步骤、文字与图片互查","scenarioCategory":"普通回放关联入口和导出","title":"核对个人三种版本、真实下载及回到原播放器状态","priority":"P1",
+      "requirementRefs":["PRD4:A39","PRD4:A40","PRD4:A41","PRD4:A45","COURT:CB-R08","COURT:CB-R09"],
+      "runs":[{"id":"standard","environmentIds":["D","P","L"],"fixtureSets":[["N04","ROLL"]]}],
+      "testData":{"frameAlias":"N04.F03","t":3,"holder":"o2","clock":21,"personalFrameCount":4},
+      "steps":[
+        {"id":"S01","action":"N04 正式回放停 F03，展开场外边注，记录两人补位、时间和球权。到步骤版找同一帧，再点返回帧画面。","expectedResultIds":["V01"]},
+        {"id":"S02","action":"看文字版、图片版、F03 放大图，实际下载该帧 PNG 和全部帧 ZIP。","expectedResultIds":["V02","V03"]},
+        {"id":"S03","action":"回到播放检查同一帧，再通过教学库点挡拆顺下查看普通回放和保存当前画面。","expectedResultIds":["V04"]}
+      ],
+      "expectedResults":[
+        {"id":"V01","assertion":"F03 的步骤选择定位到 3.0 秒、21.0 进攻钟、o2 持球并显示相同的 d1、d4 补位。边注文字位于场外。","evidence":["步骤及回放截图"]},
+        {"id":"V02","assertion":"文字版陈述侧翼传球、补位角色和回收顺序，放大与图片版的 F03 同帧同线路。实际 PNG 可解码并为 F03 纯图，场线和两条防守路线可辨。","evidence":["文字快照","PNG 原文件"]},
+        {"id":"V03","assertion":"ZIP 可解压并含顺序对应 F01–F04 的 4 张 PNG，逐张可解码且场线及十个号码完整；PNG 不带边注文字、引线和操作控件。","evidence":["ZIP 原文件","文件顺序及解码结果"]},
+        {"id":"V04","assertion":"回到个人回放时保留当前 F03 的时间及场面。挡拆顺下通过教学入口实际落在普通播放器，可保存当前画面并下载 PNG，保持教学的控件与线路范围。","evidence":["两入口页面","教学实际 PNG"]}
+      ]
+    },
+    {
+      "id":"SHOW-01","scenarioName":"桌面原生全屏及页内回退","scenarioCategory":"战术演示模式","title":"演示进出、原生退出、Esc 与焦点恢复","priority":"P0",
+      "requirementRefs":["PRD4:A16","RESP","COURT:CB-R03","COURTTEST:CB-T04"],
+      "runs":[{"id":"desktop","environmentIds":["D"],"fixtureSets":[["N01"],["N03"]]}],
+      "testData":{"t":1.3,"speed":0.5,"stepS":0.1,"mode":"time","filter":"defense"},
+      "steps":[
+        {"id":"S01","action":"普通回放选配置，有分支的 N01 先切到绕后。暂停在 1.3 秒，直接点「演示模式」，确认原生全屏实际成功。","expectedResultIds":["V01"]},
+        {"id":"S02","action":"从浏览器退出原生全屏，然后再进入并使用页内「退出演示」。","expectedResultIds":["V02"]},
+        {"id":"S03","action":"分别模拟 requestFullscreen 拒绝和不可用，在两种情况下重新点演示，确认主要按钮能操作，用 Esc 或退出按钮返回。","expectedResultIds":["V03"]},
+        {"id":"S04","action":"从 0.4 秒播放中进入演示，再于结束前退出，记录前后时间和按钮状态。","expectedResultIds":["V04"]}
+      ],
+      "expectedResults":[
+        {"id":"V01","assertion":"document.fullscreenElement 为演示容器，桌面球场居中且主控在场下。仍暂停在 1.3 秒，帧、逻辑点、球权、情景与配置不变。","evidence":["全屏元素","状态前后与截图"]},
+        {"id":"V02","assertion":"浏览器退出和页内退出两条路径都回普通播放，时间和设置保持，桌面焦点返回「演示模式」按钮。","evidence":["两出口与焦点"]},
+        {"id":"V03","assertion":"原生拒绝与不可用时都以页内演示工作，主控可用。Esc 或退出按钮回到正常回放并恢复焦点；进入失败回退未重置播放位置。","evidence":["两失败注入模式","真实按钮及退出状态"]},
+        {"id":"V04","assertion":"播放中进出演示均保持播放状态，时间单调前进，无重开、跳到首帧或额外暂停；当前时间对应的实际画面有效。","evidence":["模式和进度时间串"]}
+      ]
+    },
+    {
+      "id":"SHOW-02","scenarioName":"移动端暂停中旋转","scenarioCategory":"战术演示状态迁移","title":"竖屏进入、横屏单步、回竖屏及退出后连续操作","priority":"P0",
+      "requirementRefs":["PRD4:A16","PRD4:A46","RESP","COURT:CB-R03"],
+      "runs":[{"id":"touch-rotation","environmentIds":["CROT"],"fixtureSets":[["N01"],["N03"]]}],
+      "testData":{"startS":1.3,"landscapeStepS":1.4,"ordinaryAfterExitStepS":1.5,"speed":0.5,"stepS":0.1,"mode":"time","filter":"defense"},
+      "steps":[
+        {"id":"S01","action":"同一触控会话在 P 暂停至 1.3 秒，按测试配置，N01 选绕后情景，触控进入页内演示。","expectedResultIds":["V01"]},
+        {"id":"S02","action":"不刷新，同一页 P→L；横屏点击下一步，再 L→P。","expectedResultIds":["V02","V03"]},
+        {"id":"S03","action":"保持竖屏触控退出，继续从当前时刻单步。","expectedResultIds":["V04"]}
+      ],
+      "expectedResults":[
+        {"id":"V01","assertion":"仍暂停在 1.3 秒，十人和场线完整；主要按钮在球场下，标题与退出可见并可按。","evidence":["竖屏截图","模式状态"]},
+        {"id":"V02","assertion":"转横后仍为 1.3 秒，十人锚点、球权、进攻方向、线路、情景和配置一致。场左控右，实际可视区内能触控滑块及主控。","evidence":["横屏截图","同帧状态和可视区"]},
+        {"id":"V03","assertion":"横屏点一次到 1.4 秒，转回仍为 1.4 秒且暂停。控件回到竖屏位置并能继续操作。","evidence":["P/L/P 同会话状态"]},
+        {"id":"V04","assertion":"退出后为普通回放，时间仍 1.4 秒，0.1 秒下一步到 1.5 秒。情景、过滤、定位、步长及倍速保留。","evidence":["退出后截图","两次进度与设置"]}
+      ]
+    },
+    {
+      "id":"SHOW-03","scenarioName":"手机播放时旋转及 Safari 兼容","scenarioCategory":"战术演示跨引擎触控","title":"同会话播放中转屏，保持进度与倍速，再暂停和退出","priority":"P0",
+      "requirementRefs":["RESP","COURT:CB-R03","COURTTEST:CB-T04"],
+      "runs":[{"id":"live-rotation","environmentIds":["CROT","IOS"],"fixtureSets":[["F1HR"],["F1FL"]]}],
+      "testData":{"fixtureDurationS":12,"startS":2.4,"pausedRotationStepS":2.5,"pausedExitStepS":2.6,"stepS":0.1,"speed":1.5,"scenario":"alternate","filter":"defense"},
+      "steps":[
+        {"id":"S01","action":"用系统 Safari 或 Chromium 触控上下文打开夹具，设第二情景、按时间和配置，先在暂停 2.4 秒走同会话竖→横，触控单步，再横→竖、退出、再单步。","expectedResultIds":["V01"]},
+        {"id":"S02","action":"同页回到 2.4 秒，触控播放，进入演示，连续完成竖→横→竖，记录进度、播放按钮及环境事件；两端截图实际浏览器可视区。","expectedResultIds":["V02","V03"]},
+        {"id":"S03","action":"触控暂停，保持至少 200 ms，继续后在末尾前退出，检查返回普通回放和状态。","expectedResultIds":["V04"]}
+      ],
+      "expectedResults":[
+        {"id":"V01","assertion":"开始 2.4，横屏触控为 2.5，回竖仍 2.5，退出后再次触控至 2.6 秒。要求是同一会话原生触控或 Chromium 触控输入，记录方向、设备及页面未重载的证据。","evidence":["触控事件","系统方向或可视区变化"]},
+        {"id":"V02","assertion":"播放中转屏未切换到暂停或开场，进度沿同一时间轴前进。第二情景、防守线路、当前进攻方向、步长和 1.5× 保持。","evidence":["事件与状态序列"]},
+        {"id":"V03","assertion":"半场和全场各自在实际可视区中显示完整场线，竖屏主控在场下、短横屏主控在场右。播放时前台稳定采样实际速率与 1.5× 相差 ≤0.15×，主控没有落入系统浏览器栏或安全区遮挡。","evidence":["纵横截图及可视区","前台墙钟和时间采样"]},
+        {"id":"V04","assertion":"暂停时定格 ≥200 ms；续播从当前进度前进；退出还处于普通播放的同一时间轴，主控、时间和所选配置可继续使用。","evidence":["暂停/续播/退出时间与配置"]}
+      ]
+    },
+    {
+      "id":"UI-01","scenarioName":"标准三端与四种场型排布","scenarioCategory":"播放与演示 UI 兼容性","title":"桌面 Web、手机竖屏和横屏下验证场线、标记、控件和触区","priority":"P0",
+      "requirementRefs":["PRD4:A44","PRD4:A46","RESP","COURT:CB-R01","COURT:CB-R03","COURTTEST:CB-T03"],
+      "runs":[{"id":"standard-ui","environmentIds":["D","P","L"],"fixtureSets":[["F1HL"],["F1HR"],["F1FL"],["F1FR"]]}],
+      "testData":{"modes":["ordinary","presentation"],"sampleTimesS":[0,3]},
+      "steps":[
+        {"id":"S01","action":"以目标视口冷启动，分别在普通与演示量 t=0 的场线、圆形与完整性。","expectedResultIds":["V01","V02"]},
+        {"id":"S02","action":"在两种模式测球场、控制、讲解及背景容器的位置与裁切；手机触控进度及一次前后步进。","expectedResultIds":["V03"]},
+        {"id":"S03","action":"定位到 t=3.0 秒的折线跑位和掩护，截图并核对布局之外的图形读数。","expectedResultIds":["V04"]}
+      ],
+      "expectedResults":[
+        {"id":"V01","assertion":"两个模式的实绘为半场 14∶15、全场 28∶15，误差不超过 1%；SVG 两轴等比，各篮点的朝向及位置与其场型一致，线内缘在可见区域。","evidence":["按模式的场线尺寸与 CTM"]},
+        {"id":"V02","assertion":"板内十人、已录界外标记完整。暖色圆形进攻、冷色方形防守、篮圈及持球标保持比例，号码和界外落点清楚。","evidence":["实绘局部和完整截图"]},
+        {"id":"V03","assertion":"D 普通为左球场右讲解，D 演示居中主控在下；P 两模式主控在下，实绘高度与舞台差 ≤2 CSS px；L 普通滚至舞台后及演示均左场右控，主要控件与完整球场同屏。移动按钮 ≥44×44 CSS px，滑块高度 ≥44；横向溢出 ≤1 CSS px，实际触控能操作。","evidence":["布局矩形量测","触控轨迹"]},
+        {"id":"V04","assertion":"t=3.0 秒两模式均可读折线、短墙、号码与 o1 球权，讲解和计时留在场外，画布、路线和控件无裁切或遮挡。","evidence":["阶段截图和逻辑状态"]}
+      ]
+    },
+    {
+      "id":"UI-02","scenarioName":"窄竖屏、短横屏冷启动与单屏主控","scenarioCategory":"移动端 UI 边界","title":"始终竖屏可操作和直接横屏进入后可回竖屏","priority":"P1",
+      "requirementRefs":["PRD4:A46","RESP","COURT:CB-R03","ACTUAL:手机补测"],
+      "runs":[{"id":"small-viewport","environmentIds":["Pmin","Pwide","Lmin","L620","L650","L750"],"fixtureSets":[["F1HR"],["F1FL"]]}],
+      "testData":{"startS":2.4,"ordinaryStepS":2.5,"presentStepS":2.6,"afterExitStepS":2.7,"stepS":0.1,"titleOverride":"验收｜从开场对位到最后一秒的战术演示兼容测试长标题"},
+      "steps":[
+        {"id":"S01","action":"只在本用例临时注册时把 F1 标题设为 titleOverride。直接用指定方向冷启动并打开战术，普通模式滚到播放区。定位 2.4 秒，收集可见的完整球场与主控。","expectedResultIds":["V01"]},
+        {"id":"S02","action":"在原方向触控普通回放步进到 2.5，进入演示，再触控到 2.6；检查长标题条件下退出入口与次要设置。","expectedResultIds":["V02","V03"]},
+        {"id":"S03","action":"竖屏配置保持竖屏；短横屏配置在同一页转回 P。用触控退出演示，步进至 2.7，记录同一作品状态。","expectedResultIds":["V04"]}
+      ],
+      "expectedResults":[
+        {"id":"V01","assertion":"冷启动即按实际方向布局，半场和全场的实际场线与控件未被裁切。短横屏普通滚到舞台即可同屏看到整场、滑块和三个主按钮；竖屏可顺序访问球场和控制区。","evidence":["冷启动截图和实际可视区矩形"]},
+        {"id":"V02","assertion":"原方向下普通和演示通过触控分别到 2.5 和 2.6 秒。短横屏演示为左场右控；竖屏控件在场下并保持竖屏可完成整个流程。","evidence":["触控轨迹","两模式截图与时间"]},
+        {"id":"V03","assertion":"窄屏标题即使截断，退出、播放及前后步进仍可触控，主控尺寸与滑块高度符合阈值，可通过正常滚动或现有设置区使用次要设置。原方向无 >1 CSS px 横向溢出。","evidence":["命中、尺寸、入口与溢出测量"]},
+        {"id":"V04","assertion":"同一会话保持或切到竖屏仍停 2.6 秒，触控退出返回普通播放后能到 2.7。进攻方向、场型及已选步长保持。","evidence":["模式、方向、时间记录"]}
+      ]
+    }
+  ]
+}
