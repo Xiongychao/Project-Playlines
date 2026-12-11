@@ -129,6 +129,7 @@ svg { display: block; }
 .status-chip.updated { color:#974d29; background:#faecdc; }
 .status-chip.draft { color:#665d4c; background:#edeae2; }
 .card-content h3 { font-size:22px; font-weight:770; line-height:1.22; letter-spacing:-.04em; margin-top:5px; overflow-wrap:anywhere; }
+.card-match { margin:5px 0 0; color:#49665b; font-size:12px; font-weight:700; line-height:1.45; }
 .card-desc { margin-top:7px; line-height:1.5; font-size:13px; color:#5e6a62; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
 .card-tags { display:flex; flex-wrap:wrap; gap:5px; margin-top:10px; }
 .card-tags span { border:1px solid #e7e7dc; border-radius:5px; background:#f8f8f2; color:#606c61; padding:1px 6px; font-size:11px; }

@@ -12,6 +12,18 @@
   const actions = {run:'跑位',dribble:'运球',pass:'传球',screen:'挡拆',defend:'调整对位',over:'挤过',under:'绕后',roll:'顺下',pop:'外弹',shot:'投篮',pullup:'干拔',stepback:'后撤步',baseline:'溜底线',boxout:'卡位',rebound:'抢篮板'};
   const flightKinds = new Set(['pass', 'shot', 'pullup', 'rebound']);
   const routeKinds = new Set(['run', 'dribble', 'defend', 'over', 'under', 'roll', 'pop', 'stepback', 'baseline']);
+  const shotKinds = new Set(['shot','pullup','rebound']);
+  const eventKinds = {interception:'抢断',block:'封盖'};
+  const samePoint = (a,b) => !!a && !!b && Math.hypot(a[0]-b[0],a[1]-b[1])<0.025;
+  const sameData = (a,b) => JSON.stringify(a)===JSON.stringify(b);
+  const specialEvent = (frame) => frame?.ballEvent?.points?.length>=2 &&
+    Object.hasOwn(eventKinds,frame.ballEvent.kind) ? frame.ballEvent : null;
+  const eventBall = (event) => event.result==='possession' ? event.receiver || event.target : null;
+  const pointText = (coordinates) => coordinates ? coordinates.map(numberText).join(', ') : '';
+  function readPoint(value, limit = 104) {
+    const parts = value.trim().split(/[,，]/).map(timeNumber);
+    return parts.length===2 && parts.every((part)=>Number.isFinite(part) && part>=100-limit && part<=limit) ? parts : null;
+  }
   const iconPaths = {
     move:'<path d="m4 3 15 10-7 1-3 7-5-18z"/>', ball:'<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c5 5 5 11 0 16M12 4c-5 5-5 11 0 16"/>',
     screen:'<path d="m9 5-4 14m8-14-4 14M14 12h7m-3-3 3 3-3 3"/>', pass:'<path d="M3 16h2m3-3h2m3-3h2m2-3h4m-3-3 3 3-3 3"/>',
@@ -208,39 +220,128 @@
     function ballisticCurve(start,end) {
       return [(start[0]+end[0])/2, Math.min(start[1],end[1])-8.6];
     }
-    function recalculateAction(action, frame, previous) {
-      const end=coordinates(frame,action.player);
-      if (!end) return action;
-      const start=coordinates(previous,action.player) || end;
-      const basket=PL.hoop(play.court,play.direction);
+    function basketMode(action, court=play.court, direction=play.direction) {
+      if (action.goal) return action.goal;
+      const endpoint=action.kind==='rebound'?action.points?.[0]:action.points?.at(-1);
+      return samePoint(endpoint,PL.hoop(court,direction))?'default':'fixed';
+    }
+    function anchorsFor(action, frame, previous, court=play.court, direction=play.direction) {
+      const {kind,player,target,points=[]}=action;
+      const oldStart=coordinates(previous,player);
+      const oldEnd=coordinates(frame,player);
+      const matchesPlayer=(point)=>{
+        if (samePoint(point,oldEnd)) return 'arrival';
+        if (samePoint(point,oldStart)) return 'departure';
+        return 'fixed';
+      };
+      const bound={start:'fixed',end:'fixed',curve:'fixed'};
+      if (kind==='pass') {
+        bound.start=samePoint(points[0],oldStart)?'departure':matchesPlayer(points[0]);
+        if (samePoint(points.at(-1),coordinates(frame,target))) bound.end='receiver';
+      } else if (routeKinds.has(kind)) {
+        bound.start=samePoint(points[0],oldStart)?'departure':matchesPlayer(points[0]);
+        bound.end=matchesPlayer(points.at(-1));
+      } else if (kind==='boxout') {
+        bound.end=matchesPlayer(action.at || points.at(-1));
+      } else if (shotKinds.has(kind)) {
+        const basket=basketMode(action,court,direction)==='fixed'?'fixed':'basket';
+        if (kind==='rebound') {
+          bound.start=basket;
+          bound.end=matchesPlayer(points.at(-1));
+        } else {
+          bound.start=matchesPlayer(points[0]);
+          bound.end=basket;
+        }
+        if (points.length===2 && samePoint(action.control,ballisticCurve(points[0],points[1]))) bound.curve='automatic';
+      }
+      return {...bound,...action.anchors};
+    }
+    function actionGeometry(action, frame, previous, anchors=anchorsFor(action,frame,previous)) {
+      const points=(action.points||[]).slice();
+      if (!points.length) return action;
+      const goal=action.goal || basketMode(action);
+      const locations={
+        arrival:coordinates(frame,action.player),
+        departure:coordinates(previous,action.player) || coordinates(frame,action.player),
+        receiver:coordinates(frame,action.target),
+        basket:PL.hoop(play.court,['left','right'].includes(goal)?goal:play.direction)
+      };
+      points[0]=locations[anchors.start] || points[0];
+      points[points.length-1]=locations[anchors.end] || points.at(-1);
+      const control=anchors.curve==='automatic' && points.length===2 ? ballisticCurve(points[0],points[1]) : action.control;
+      const result={...action,points};
+      if (action.at && anchors.end!=='fixed') result.at=points.at(-1);
+      if (control) result.control=control;
+      return result;
+    }
+    function recalculateAction(action, frame, previous, before, beforePrevious, oldCourt, oldDirection) {
       if (action.kind==='screen') {
-        return {...action,...screenPosition(end,coordinates(frame,action.target),coordinates(frame,action.defender))};
+        const oldScreener=coordinates(before,action.player);
+        const newScreener=coordinates(frame,action.player);
+        if (!oldScreener || !newScreener) return action;
+        const oldPosition=screenPosition(oldScreener,coordinates(before,action.target),coordinates(before,action.defender));
+        const original=action.at || action.points?.[0];
+        if (!samePoint(original,oldPosition.points[0])) {
+          if (!samePoint(original,oldScreener) || samePoint(original,newScreener)) return action;
+          return action.at?{...action,at:newScreener}:{...action,points:[newScreener]};
+        }
+        const next=screenPosition(newScreener,coordinates(frame,action.target),coordinates(frame,action.defender));
+        return {...action,...next,angle:action.angle===undefined || Math.abs(action.angle-oldPosition.angle)<0.1?next.angle:action.angle};
       }
-      if (routeKinds.has(action.kind)) return {...action,points:[start,...(action.points||[]).slice(1,-1),end]};
-      if (action.kind==='boxout') return {...action,at:undefined,points:[end]};
-      if (action.kind==='pass') {
-        const receiver=coordinates(frame,action.target);
-        return receiver ? {...action,points:[end,receiver]} : action;
-      }
-      if (action.kind==='rebound') {
-        return {...action,points:[basket,end],control:ballisticCurve(basket,end)};
-      }
-      if (action.kind==='shot' || action.kind==='pullup') {
-        return {...action,points:[end,basket],control:ballisticCurve(end,basket)};
-      }
-      return action;
+      const anchors=anchorsFor(action,before,beforePrevious,oldCourt,oldDirection);
+      const candidate=actionGeometry(action,frame,previous,anchors);
+      return sameData(candidate,action)?action:{...candidate,anchors};
+    }
+
+    function previousFrames() {
+      const snapshot=historyStack.at(-1);
+      return snapshot?.play.scenarios?.find((item)=>item.id===scenario)?.frames || snapshot?.play.frames || [];
+    }
+    function eventAnchors(event,frame,previous) {
+      if (event.anchors) return event.anchors;
+      const start=event.points[0];
+      return {
+        start:samePoint(start,coordinates(previous,event.from))?'departure':
+          samePoint(start,coordinates(frame,event.from))?'arrival':'fixed',
+        contact:samePoint(event.points.at(-1),coordinates(frame,event.target))?'interceptor':'fixed'
+      };
+    }
+    function recalculateEvent(event,frame,previous,before,beforePrevious) {
+      const anchors=eventAnchors(event,before,beforePrevious);
+      const start=anchors.start==='departure'?coordinates(previous,event.from):
+        anchors.start==='arrival'?coordinates(frame,event.from):null;
+      const contact=anchors.contact==='interceptor'?coordinates(frame,event.target):null;
+      const points=[start || event.points[0],...event.points.slice(1,-1),contact || event.points.at(-1)];
+      if (sameData(points,event.points)) return event;
+      return {...event,points,anchors,...(event.after?.length?{after:[points.at(-1),...event.after.slice(1)]}:{})};
     }
     function reviewGeometry(frames, frameIndex, playerId) {
       const frame=frames[frameIndex];
       if (!frame) return;
       const affects=(action)=> !playerId || [action.player,action.target,action.defender].includes(playerId);
       const previous=frames[frameIndex-1];
+      const original=previousFrames();
+      const previousIndex=original.findIndex(({id})=>id===frame.id);
+      const before=original[previousIndex] || frame;
+      const beforePrevious=previousIndex>=0?original[previousIndex-1]:previous;
       if (frame.actions.some(affects)) {
-        frame.actions=frame.actions.map((action)=>affects(action)?recalculateAction(action,frame,previous):action);
+        const revised=frame.actions.map((action)=>affects(action)?recalculateAction(action,frame,previous,before,beforePrevious):action);
+        if (playerId && !sameData(frame.actions,revised)) markAuthoredReview(frame);
+        frame.actions=revised;
         frame.review=true;
       }
       if (frame.ballAction && affects(frame.ballAction)) {
-        frame.ballAction=recalculateAction(frame.ballAction,frame,previous);
+        frame.ballAction=recalculateAction(frame.ballAction,frame,previous,before,beforePrevious);
+        frame.review=true;
+      }
+      const event=specialEvent(frame);
+      if (event && (!playerId || [event.from,event.target,event.receiver].includes(playerId))) {
+        const revised=recalculateEvent(event,frame,previous,before,beforePrevious);
+        if (revised!==event) {
+          frame.ballEvent=revised;
+          markAuthoredReview(frame);
+        }
+        frame.review=true;
       }
     }
     function movePlayer(id,xy) {
@@ -273,7 +374,7 @@
         duplicate.id=uid();
         if (kind!=='duplicate') {
           Object.assign(duplicate,{title:'新关键帧',actions:[],note:'',duration:null,review:false,ballManuallySet:false});
-          delete duplicate.ballAction;
+          for (const field of ['ballAction','ballEvent','flying','motionActions','trigger','reviewNote']) delete duplicate[field];
         }
         duplicate.clock=null;
         duplicate.t=undefined;
@@ -321,8 +422,9 @@
       if (oldBall===id) return;
       const following=list().slice(index+1);
       for (const later of following) {
-        if (later.ballManuallySet || later.ball!==oldBall || later.ballAction || later.actions.some(({kind})=>flightKinds.has(kind))) break;
+        if (later.ballManuallySet || later.ball!==oldBall || later.ballAction || later.ballEvent || later.actions.some(({kind})=>flightKinds.has(kind))) break;
         later.ball=id;
+        if (play.caseRef) markAuthoredReview(later);
       }
     }
     function setBall(id) {
@@ -330,7 +432,8 @@
         const frame=current();
         updateBall(id,true);
         if(id) selected=id;
-        if (frame.ballAction || frame.actions.some(({kind})=>flightKinds.has(kind))) frame.review=true;
+        if (frame.ballEvent || frame.ballAction || frame.actions.some(({kind})=>flightKinds.has(kind))) frame.review=true;
+        if (specialEvent(list()[index+1]) || list()[index+1]?.ballEvent) touchNext();
       });
     }
     function actionSummary(action) {
@@ -346,8 +449,8 @@
         frame.title=action?.player ? autoTitle(action) : '新关键帧';
       }
     }
-    function proposedScreen(handler,defender,options,actionIndex=null) {
-      return {type:'screen',handler,defender,options,chosen:null,actionIndex};
+    function proposedScreen(handler,defender,options,actionIndex=null,manual=false,chosen=null) {
+      return {type:'screen',handler,defender,options,chosen,actionIndex,manual};
     }
     function screenPosition(screener,handler,defender) {
       if (!handler || !defender) return {at:undefined,points:[screener]};
@@ -355,47 +458,72 @@
       const angle=Math.atan2((defender[1]-handler[1])*.62,defender[0]-handler[0])*180/Math.PI;
       return {at:undefined,points:[marker],angle};
     }
+    function finishAction() {
+      pending=null;
+      composer=null;
+      notice='';
+    }
+    function markAuthoredReview(frame) {
+      if (frame.note?.trim() || frame.trigger?.trim()) {
+        frame.review=true;
+        frame.reviewNote=true;
+      }
+    }
     function screen(id,handler,defender,actionIndex=null) {
       const frame=current();
       const spot=coordinates(frame,id);
-      if (!spot || !isPlaced(handler) || !isPlaced(defender) || id===handler) return;
+      if (!spot || !isPlaced(handler) || !isPlaced(defender) || id===handler ||
+        id[0]!==handler[0] || id[0]===defender[0]) return;
+      const original=actionIndex===null?null:frame.actions[actionIndex];
+      if (original && original.player===id && original.target===handler && original.defender===defender) {
+        finishAction();
+        render();
+        return;
+      }
       commit(()=>{
         const action={kind:'screen',team:'offense',player:id,target:handler,defender,
           ...screenPosition(spot,coordinates(frame,handler),coordinates(frame,defender)),
           label:`${nameOf(id)} 为 ${nameOf(handler)}设掩护，影响${nameOf(defender)}。`};
-        const target=actionIndex ?? frame.actions.findIndex((item)=>item.kind==='screen');
-        updateAutoTitle(frame,action,frame.actions[target]);
-        if (target<0) frame.actions.push(action);
-        else frame.actions[target]=action;
-        pending=null;
-        composer=null;
-        notice='';
+        updateAutoTitle(frame,action,original);
+        if (original) {
+          const previousAnchor=coordinates(frame,original.player);
+          const previousSpot=previousAnchor?screenPosition(previousAnchor,coordinates(frame,original.target),coordinates(frame,original.defender)):null;
+          const position=original.at || original.points?.[0];
+          if (!samePoint(position,previousSpot?.points[0]) && !samePoint(position,previousAnchor)) {
+            action.points=original.points;
+            if (original.at) action.at=original.at;
+          }
+          if (original.angle!=null && previousSpot && Math.abs(original.angle-previousSpot.angle)>0.1) action.angle=original.angle;
+          frame.actions[actionIndex]={...original,...action};
+          markAuthoredReview(frame);
+        } else frame.actions.push(action);
+        finishAction();
         selected=id;
       });
     }
-    function recognizeScreen(editIndex = null) {
+    function recognizeScreen(editIndex = null, manual=false) {
       activeTool='screen';
       composer=null;
       notice='';
       const frame=current();
       const previous=editIndex!==null?frame.actions[editIndex]:null;
       const handler=previous?.target || (frame.ball?.[0]==='o'?frame.ball:null);
-      if (!handler) {
+      if (!handler && !manual) {
         notice='请先设置一位进攻球员持球。';
         activeTool='ball';
         render();
         return;
       }
-      const defender=previous?.defender || `d${handler.slice(1)}`;
+      const defender=previous?.defender || (handler?`d${handler.slice(1)}`:'');
       const candidates=offense.filter((id)=>id!==handler && isPlaced(id));
       const nearest=candidates.filter((id)=>distance(coordinates(frame,id),coordinates(frame,defender))<=14);
-      if (!previous && nearest.length===1) {
+      if (!previous && !manual && nearest.length===1 && !frame.actions.some(({kind})=>kind==='screen')) {
         screen(nearest[0],handler,defender);
         return;
       }
-      const options=previous?candidates:nearest.length?nearest:candidates;
+      const options=previous || manual?candidates:nearest.length?nearest:candidates;
       if (options.includes(recentMover)) options.unshift(...options.splice(options.indexOf(recentMover),1));
-      pending=proposedScreen(handler,isPlaced(defender)?defender:'',options,editIndex);
+      pending=proposedScreen(handler || '',isPlaced(defender)?defender:'',options,editIndex,manual,previous?.player);
       render();
     }
     function selectTool(tool) {
@@ -403,25 +531,26 @@
       pending=null;
       composer=null;
       notice='';
-      if (tool==='screen') recognizeScreen();
+      if (tool==='screen' || tool==='off-ball-screen') recognizeScreen(null,tool==='off-ball-screen');
       else {
         if (tool==='pass' || tool==='route') initComposer(tool==='pass'?'pass':'run');
+        if (tool==='event') initEvent();
         render();
       }
     }
-    function buildAction(kind,player,destination,waypoints,landing) {
+    function buildAction(kind,player,destination,waypoints,landing,goal=undefined) {
       const position=coordinates(current(),player);
       if (!position || !isPlaced(player)) return null;
       const origin=coordinates(prior(),player) || position;
-      const basket=PL.hoop(play.court,play.direction);
+      const basket=PL.hoop(play.court,['left','right'].includes(goal)?goal:play.direction);
       const base={kind,team:player[0]==='o'?'offense':'defense',player,points:[origin,...waypoints,position]};
       if (kind==='pass') {
         if (!destination || !isPlaced(destination) || destination===player || destination[0]!==player[0]) return null;
         return {...base,target:destination,points:[position,coordinates(current(),destination)],label:`${nameOf(player)}传球，${nameOf(destination)}接球。`};
       }
-      if (kind==='shot' || kind==='pullup') return {...base,points:[position,basket],control:ballisticCurve(position,basket),label:`${nameOf(player)}${kind==='pullup'?'干拔出手':'出手投篮'}。`};
+      if (kind==='shot' || kind==='pullup') return {...base,goal:goal || 'default',points:[position,basket],control:ballisticCurve(position,basket),label:`${nameOf(player)}${kind==='pullup'?'干拔出手':'出手投篮'}。`};
       if (kind==='boxout') return {...base,points:[position],label:`${nameOf(player)}在当前站位卡位。`};
-      if (kind==='rebound') return {...base,points:[basket,position],control:ballisticCurve(basket,position),label:`${nameOf(player)}抢下篮板并获得球权。`};
+      if (kind==='rebound') return {...base,goal:goal || 'default',points:[basket,position],control:ballisticCurve(basket,position),label:`${nameOf(player)}抢下篮板并获得球权。`};
       let label=`${nameOf(player)}${actions[kind]}${landing?'到'+landing:''}。`;
       if (kind==='over') label=`${nameOf(player)}从持球侧挤过掩护。`;
       if (kind==='under') label=`${nameOf(player)}从靠篮侧绕过掩护。`;
@@ -434,16 +563,56 @@
       composer=null;
     }
     function initComposer(kind, actionIndex = null) {
-      const action=actionIndex!==null ? current().actions[actionIndex] : null;
+      const action=actionIndex==='legacy'?current().ballAction:actionIndex!==null ? current().actions[actionIndex] : null;
       if (action?.kind==='screen') {
         recognizeScreen(actionIndex);
         return;
       }
       const passing=['pass','shot','pullup'].includes(kind);
       const previousPoints=action?.points || [];
-      composer={kind,player:action?.player || (passing?currentBall():selected) || '',target:action?.target || '',waypoints:previousPoints.slice(1,-1),landing:action?.landing || '',actionIndex,preview:false,draw:false};
+      composer={kind,player:action?.player || (passing?(prior()?.ball || currentBall()):selected) || '',
+        target:action?.target || '',waypoints:previousPoints.slice(1,-1),landing:action?.landing || '',
+        goal:action && shotKinds.has(kind)?basketMode(action):'default',actionIndex,preview:false,draw:false,
+        geometry:{},source:action?clone(action):null};
       activeTool=passing?'pass':'route';
       pending=null;
+    }
+    function composedAction() {
+      const {kind,player,target,waypoints,landing,goal,source,geometry}=composer;
+      const built=buildAction(kind,player,target,waypoints,landing,goal);
+      if (!built) return null;
+      if (source?.kind===kind) {
+        const rolesChanged=player!==source.player || target!==(source.target || '');
+        const basketChanged=shotKinds.has(kind) && goal!==basketMode(source);
+        const pathChanged=!sameData(waypoints,(source.points || []).slice(1,-1));
+        const landingChanged=landing!==(source.landing || '');
+        if (!rolesChanged && !basketChanged && !pathChanged && !landingChanged && !Object.keys(geometry).length) return source;
+        const anchors=anchorsFor(source,current(),prior());
+        if (target!==(source.target || '') && kind==='pass') anchors.end='receiver';
+        if (basketChanged) anchors[kind==='rebound'?'start':'end']=goal==='fixed'?'fixed':'basket';
+        Object.assign(built,{
+          ...source,
+          ...built,
+          ...(shotKinds.has(kind)?{goal}:{}),
+          points:[source.points[0],...waypoints,source.points.at(-1)],
+          ...(source.control && {control:source.control}),
+          label:rolesChanged || landingChanged?built.label:source.label
+        });
+        if (source.points.length===1) built.points=[source.points[0]];
+        built.anchors=anchors;
+      } else {
+        built.anchors=anchorsFor(built,current(),prior());
+        if (kind==='pass') built.anchors.start='arrival';
+      }
+      for (const field of Object.keys(geometry)) {
+        const value=readPoint(geometry[field],field==='curve'?124:104);
+        if (!value) return null;
+        if (field==='curve') built.control=value;
+        else built.points[field==='start'?0:built.points.length-1]=value;
+        built.anchors[field]='fixed';
+        if (shotKinds.has(kind) && field===(kind==='rebound'?'start':'end')) built.goal='fixed';
+      }
+      return actionGeometry(built,current(),prior(),built.anchors);
     }
     function routeSuggestion() {
       if (!['run','defend'].includes(composer.kind) || !composer.waypoints.length) return null;
@@ -463,48 +632,183 @@
       if (action.kind==='rebound') return action.player;
       return null;
     }
+    function recordedFlight(frame) {
+      return frame.ballAction || frame.actions.find(({kind})=>flightKinds.has(kind));
+    }
+    function setFlight(frame,action) {
+      if (!action) delete frame.ballEvent;
+      else if (action.kind==='pass') frame.ballEvent={kind:'pass',from:action.player,target:action.target};
+      else frame.ballEvent={kind:action.kind,from:action.player};
+      updateBall(ballAfter(action),false);
+    }
     function applyAction(action,actionIndex = null) {
       if (!action) return;
+      const frame=current();
+      const original=actionIndex==='legacy'?frame.ballAction:frame.actions[actionIndex];
+      if (original && sameData(action,original)) {
+        finishAction();
+        render();
+        return;
+      }
       commit(()=>{
-        const frame=current();
         const flight=flightKinds.has(action.kind);
-        const duplicate=frame.actions.findIndex((item,i)=>i!==actionIndex && (flight
-          ? flightKinds.has(item.kind)
-          : routeKinds.has(action.kind) && routeKinds.has(item.kind) && item.player===action.player));
-        const previous=frame.actions[actionIndex ?? duplicate];
-        if (actionIndex===null) {
-          if (duplicate < 0) frame.actions.push(action);
-          else frame.actions[duplicate]=action;
-        } else {
-          frame.actions[actionIndex]=action;
-          if (duplicate>=0) frame.actions.splice(duplicate,1);
-        }
-        if (flight) {
-          delete frame.ballAction;
-          updateBall(ballAfter(action),false);
-        } else if (flightKinds.has(previous?.kind) && !frame.ballManuallySet) {
-          updateBall(ballAfter(frame.actions.findLast(({kind})=>flightKinds.has(kind)) || frame.ballAction),false);
+        const duplicates=(item)=>flight ? flightKinds.has(item.kind) :
+          routeKinds.has(action.kind) && routeKinds.has(item.kind) && item.player===action.player;
+        const replacements=frame.actions.findIndex(duplicates);
+        const previous=original || frame.actions[replacements];
+        const replaceAt=Number.isInteger(actionIndex)?actionIndex:replacements;
+        if (replaceAt>=0) frame.actions[replaceAt]=action;
+        else frame.actions.push(action);
+        frame.actions=frame.actions.filter((item)=>item===action || !duplicates(item));
+        if (actionIndex==='legacy' || flight) delete frame.ballAction;
+        if (flight || flightKinds.has(previous?.kind)) {
+          if (specialEvent(frame) || previous && (previous.player!==action.player || previous.target!==action.target ||
+            flightKinds.has(previous.kind) && !sameData(previous.points,action.points))) markAuthoredReview(frame);
+          setFlight(frame,recordedFlight(frame));
+          touchNext();
+        } else if (previous && previous.player!==action.player) {
+          markAuthoredReview(frame);
         }
         updateAutoTitle(frame,action,previous);
-        pending=null;
-        composer=null;
-        notice='';
+        finishAction();
         selected=action.player;
       });
     }
     function removeAction(actionIndex) {
       commit(()=>{
         const frame=current();
-        const [removed]=frame.actions.splice(actionIndex,1);
+        let removed;
+        if (actionIndex==='legacy') {
+          removed=frame.ballAction;
+          delete frame.ballAction;
+        } else [removed]=frame.actions.splice(actionIndex,1);
         updateAutoTitle(frame,frame.actions.at(-1),removed);
-        if (flightKinds.has(removed?.kind) && !frame.ballManuallySet) {
-          updateBall(ballAfter(frame.actions.findLast(({kind})=>flightKinds.has(kind)) || frame.ballAction),false);
+        if (flightKinds.has(removed?.kind) && !specialEvent(frame)) {
+          markAuthoredReview(frame);
+          setFlight(frame,recordedFlight(frame));
+          touchNext();
         }
-        pending=null;
-        composer=null;
+        finishAction();
       });
     }
+
+    function initEvent() {
+      const source=specialEvent(current());
+      const from=source?.from || prior()?.ball || currentBall() || '';
+      const origin=source?.points[0] || coordinates(prior(),from) || coordinates(current(),from);
+      const target=source?.target || (from && (from[0]==='o'?'d':'o')+from[1]);
+      composer={type:'event',source:source?clone(source):null,kind:source?.kind || 'interception',from,target,
+        origin:pointText(origin),impact:pointText(source?.points.at(-1) || coordinates(current(),target)),
+        route:(source?.points || []).slice(1,-1).map(pointText).join('; '),control:pointText(source?.control),
+        after:(source?.after || []).slice(1).map(pointText).join('; '),
+        release:numberText((source?.release??0.2)*100),contact:numberText((source?.contact??0.8)*100),
+        result:source?.result || 'possession',receiver:source?.receiver || '',intendedTarget:source?.intendedTarget || '',
+        anchors:source?eventAnchors(source,current(),prior()):{start:'departure',contact:'interceptor'},preview:null};
+      activeTool='event';
+      pending=null;
+      notice='';
+    }
+    function eventDetails() {
+      const {kind,from,target,result,receiver,intendedTarget,source}=composer;
+      if (!index || !isPlaced(from) || !isPlaced(target) || from[0]===target[0]) return null;
+      if (receiver && !isPlaced(receiver) || intendedTarget && (!isPlaced(intendedTarget) || intendedTarget[0]!==from[0] || intendedTarget===from)) return null;
+      const readRoute=(value)=>value.trim()?value.split(/[;；]/).map((point)=>readPoint(point)):[];
+      const start=readPoint(composer.origin);
+      const end=readPoint(composer.impact);
+      const route=readRoute(composer.route);
+      const after=readRoute(composer.after);
+      const curve=composer.control.trim()?readPoint(composer.control,124):null;
+      const release=timeNumber(composer.release)/100;
+      const contact=timeNumber(composer.contact)/100;
+      if (!start || !end || route.includes(null) || after.includes(null) || composer.control.trim() && !curve ||
+        !(release>=0 && contact>release && contact<=1) || curve && route.length ||
+        kind==='interception' && result!=='possession' || after.length && (contact===1 || result!=='loose')) return null;
+      const editedPoint=(input,original)=>original && input===pointText(original)?original:readPoint(input,124);
+      const oldRoute=(source?.points || []).slice(1,-1);
+      const oldAfter=(source?.after || []).slice(1);
+      const contactPoint=editedPoint(composer.impact,source?.points.at(-1));
+      const points=[editedPoint(composer.origin,source?.points[0]),
+        ...(source && composer.route===oldRoute.map(pointText).join('; ')?oldRoute:route),contactPoint];
+      const event={...source,kind,from,target,points,release:source && composer.release===numberText(source.release*100)?source.release:release,
+        contact:source && composer.contact===numberText(source.contact*100)?source.contact:contact,result};
+      if (curve) event.control=editedPoint(composer.control,source?.control);
+      else delete event.control;
+      if (after.length) event.after=[contactPoint,...(source && composer.after===oldAfter.map(pointText).join('; ')?oldAfter:after)];
+      else delete event.after;
+      if (receiver && result==='possession') event.receiver=receiver;
+      else delete event.receiver;
+      if (intendedTarget && kind==='interception') event.intendedTarget=intendedTarget;
+      else delete event.intendedTarget;
+      if (!source || !sameData(source,event)) event.anchors=composer.anchors;
+      return event;
+    }
+    function applyEvent() {
+      const event=eventDetails();
+      if (!event) return;
+      const frame=current();
+      const original=specialEvent(frame);
+      if (original && sameData(original,event)) {
+        finishAction();
+        render();
+        return;
+      }
+      commit(()=>{
+        if (original || recordedFlight(frame)) markAuthoredReview(frame);
+        frame.actions=frame.actions.filter(({kind})=>!flightKinds.has(kind));
+        delete frame.ballAction;
+        frame.ballEvent=event;
+        updateBall(eventBall(event),false);
+        touchNext();
+        finishAction();
+        selected=event.target;
+      });
+    }
+    function removeEvent() {
+      commit(()=>{
+        const frame=current();
+        markAuthoredReview(frame);
+        frame.actions=frame.actions.filter(({kind})=>!flightKinds.has(kind));
+        delete frame.ballAction;
+        setFlight(frame,null);
+        touchNext();
+        finishAction();
+      });
+    }
+    function transitionError(frames,index) {
+      const frame=frames[index];
+      const before=frames[index-1];
+      const event=frame.ballEvent;
+      if (!event) return '';
+      if (!before) return '起始帧不能保留过渡球事件。请移除事件，或重新核对帧顺序。';
+      if (specialEvent(frame)) {
+        if (recordedFlight(frame)) return '同一过渡只能有一条球路线，请移除重复标注。';
+        if (before.ball!==event.from) return `上一帧应由${nameOf(event.from)}持球，请核对球事件的出球人。`;
+        if (frame.ball!==eventBall(event)) return '帧末球权与球事件的结果不一致，请重新确认球事件。';
+        if (!coordinates(before,event.from) || !coordinates(frame,event.target) || event.receiver && !coordinates(frame,event.receiver) ||
+          event.from[0]===event.target[0] || event.kind==='interception' && event.result!=='possession' ||
+          !(event.release>=0 && event.contact>event.release && event.contact<=1) || !(event.points?.length>=2)) {
+          return '请核对球事件的参与者、接触点及放球与接触时点。';
+        }
+      } else if (flightKinds.has(event.kind)) {
+        const action=recordedFlight(frame);
+        if (event.kind!=='rebound' && before.ball!==event.from) return `上一帧应由${nameOf(event.from)}持球，请核对出球人和帧顺序。`;
+        const matchingKind=action?.kind===event.kind || event.kind==='shot' && action?.kind==='pullup';
+        if (!matchingKind || action.player!==event.from || event.kind==='pass' &&
+          (event.target!==action.target || event.target?.[0]!==event.from?.[0]) || ballAfter(action)!==frame.ball) {
+          return '请核对球路、帧末球权与当前过渡的球事件。';
+        }
+      }
+      return '';
+    }
     function canPreview() {
+      const inconsistent=list().findIndex((frame,i)=>!!transitionError(list(),i));
+      if (inconsistent>=0) {
+        index=inconsistent;
+        finishAction();
+        notice=`第 ${index+1} 帧需要核对。${transitionError(list(),index)}`;
+        render();
+        return false;
+      }
       const invalid=Object.keys(timeValues(list(),modesFor(play)).errors);
       if (invalid.length) {
         index=Number(invalid[0]);
@@ -534,11 +838,28 @@
       const incomplete = allLists.some((frames)=>frames.some((frame)=>ids.some((id)=>!frame.players.some((p)=>p.id===id && p.placed!==false))));
       const hasMotion = allLists.every((frames)=>frames.some((frame,i)=>i>0 && (frame.actions.length || frame.ball!==frames[i-1].ball || frame.players.some((p)=>distance(point(p),coordinates(frames[i-1],p.id))>0.1))));
       const invalidTime=allLists.some((frames)=>Object.keys(timeValues(frames,modesFor(play)).errors).length);
+      const failedBranch=allLists.findIndex((frames)=>frames.some((frame,i)=>transitionError(frames,i) || frame.reviewNote));
+      let failedFrame=-1;
       if (incomplete) errors.general='请在编排的各帧布置两队各 5 人。返回画板补齐站位。';
       else if (!hasMotion) errors.general='请添加下一关键帧，并编排至少一段可演示的变化。';
       else if (invalidTime) errors.general='有关键帧时间需要修正。返回画板展开「时间（选填）」。';
+      else if (failedBranch>=0) {
+        const frames=allLists[failedBranch];
+        failedFrame=frames.findIndex((frame,i)=>transitionError(frames,i) || frame.reviewNote);
+        const branchName=play.scenarios?.[failedBranch]?.name;
+        errors.general=`${branchName?`情景「${branchName}」的`:''}第 ${failedFrame+1} 帧需要核对。${transitionError(frames,failedFrame) || '动作已变更，请核对作者讲解或触发说明。'}`;
+      }
       saveForm.errors=errors;
-      if (Object.keys(errors).length) {render();return;}
+      if (Object.keys(errors).length) {
+        if (failedFrame>=0) {
+          if (play.scenarios?.length) scenario=play.scenarios[failedBranch].id;
+          index=failedFrame;
+          finishAction();
+          persist();
+        }
+        render();
+        return;
+      }
       play.title=saveForm.title.trim();
       play.category=saveForm.category;
       play.tags=[...new Set(saveForm.tags.split(/[,，、]/).map((tag)=>tag.trim()).filter(Boolean))];
@@ -582,12 +903,23 @@
     }
     function roster() {
       const teams=[['进攻',offense],['防守',defense]];
-      return `<section class="ed-panel ed-tools" aria-label="球员与工具"><h2 class="ed-panel-label">球员${`<span class="ed-subtle">${current().players.filter((p)=>p.placed!==false).length} / 10</span>`}</h2><div class="ed-panel-body">${teams.map(([label,team])=>`<div class="ed-roster-block"><span class="ed-subtle">${label}</span><div class="ed-roster-group">${team.map((id)=>`<button type="button" class="ed-chip-player${active(selected===id)}${isPlaced(id)?'':' unplaced'}" data-ed="select:${id}" data-roster="${id}" draggable="true" aria-label="${nameOf(id)}${isPlaced(id)?'':'，未上场'}${currentBall()===id?'，持球':''}" title="${nameOf(id)}${isPlaced(id)?'':'，未上场'}">${token(id,currentBall()===id)}</button>`).join('')}</div></div>`).join('')}${current().players.some((player)=>player.placed===false) ? `<div class="ed-roster-fill">${button('套用开场站位','fill')}</div>`:''}</div><div class="ed-tool-region"><h2 class="ed-panel-label">战术工具</h2><div class="ed-tool-list ed-panel-body">${[['move','选择／移动','move'],['ball','设持球','ball'],['screen','挡拆','screen'],['pass','传球与投篮','pass'],['route','路线与其他动作','route']].map(([id,label,glyph])=>`<button type="button" class="ed-tool${active(activeTool===id)}" data-ed="tool:${id}" aria-pressed="${activeTool===id}">${icon(glyph)}${label}</button>`).join('')}</div></div></section>`;
+      const tools=[['move','选择／移动','move'],['ball','设持球','ball'],['screen','挡拆','screen'],
+        ['off-ball-screen','新增无球掩护','screen'],['pass','传球与投篮','pass'],['route','路线与其他动作','route']];
+      if (index) tools.push(['event','抢断与封盖','ball']);
+      return `<section class="ed-panel ed-tools" aria-label="球员与工具"><h2 class="ed-panel-label">球员${`<span class="ed-subtle">${current().players.filter((p)=>p.placed!==false).length} / 10</span>`}</h2><div class="ed-panel-body">${teams.map(([label,team])=>`<div class="ed-roster-block"><span class="ed-subtle">${label}</span><div class="ed-roster-group">${team.map((id)=>`<button type="button" class="ed-chip-player${active(selected===id)}${isPlaced(id)?'':' unplaced'}" data-ed="select:${id}" data-roster="${id}" draggable="true" aria-label="${nameOf(id)}${isPlaced(id)?'':'，未上场'}${currentBall()===id?'，持球':''}" title="${nameOf(id)}${isPlaced(id)?'':'，未上场'}">${token(id,currentBall()===id)}</button>`).join('')}</div></div>`).join('')}${current().players.some((player)=>player.placed===false) ? `<div class="ed-roster-fill">${button('套用开场站位','fill')}</div>`:''}</div><div class="ed-tool-region"><h2 class="ed-panel-label">战术工具</h2><div class="ed-tool-list ed-panel-body">${tools.map(([id,label,glyph])=>`<button type="button" class="ed-tool${active(activeTool===id)}" data-ed="tool:${id}" aria-pressed="${activeTool===id}">${icon(glyph)}${label}</button>`).join('')}</div></div></section>`;
     }
     function stage() {
       const frame=current();
-      const previewed=pending?.preview ? pending.action : composer?.preview ? buildAction(composer.kind,composer.player,composer.target,composer.waypoints,composer.landing) : null;
-      const visualFrame=previewed?{...frame,actions:[previewed]}:frame;
+      const previewed=pending?.preview?pending.action:composer?.preview && composer.type!=='event'?composedAction():null;
+      let visualFrame=previewed?{...frame,actions:[previewed],ballEvent:null,ballAction:null}:frame;
+      const event=composer?.type==='event' && composer.preview && eventDetails();
+      if (event) {
+        const times={release:Math.max(0,event.release-0.02),flight:(event.release+event.contact)/2,
+          contact:event.contact,end:1};
+        const end={...frame,duration:1,ball:eventBall(event),ballEvent:event,ballAction:null,
+          actions:frame.actions.filter(({kind})=>!flightKinds.has(kind))};
+        visualFrame=PL.makeTimeline({timeMode:'duration'},[prior(),end]).at(times[composer.preview]).frame;
+      }
       const count=frame.players.filter((p)=>p.placed!==false).length;
       const hint=activeTool==='ball'?'点击球员设置球权。':composer?.draw?'点击球场补画经过点，完成后在右侧确认。':activeTool==='screen'&&pending?.type==='screen'?'点击球场候选或使用右侧名单。':count<10?'从名单拖入球员，或选中后点击球场放置。':'拖动球员调整站位。';
       return `<section class="ed-stage" aria-label="战术画板"><div class="ed-panel"><div class="ed-stage-head"><div class="ed-frame-current"><b class="ed-frame-index">第 ${index+1} 帧</b><span>${esc(textOf(frame))}</span></div><div class="ed-hstack">${button('半场','court:half',{active:play.court==='half'})}${button('全场','court:full',{active:play.court==='full'})}<span class="ed-split"></span>${iconButton('撤销','undo','undo',!historyStack.length)}${iconButton('重做','redo','redo',!futureHistory.length)}</div></div><div class="ed-court" data-tool="${composer?.draw?'route':activeTool}" tabindex="0" aria-label="球场。可选中球员后按 Enter 使用默认站位">${courtFor(visualFrame,{selected,candidates:pending?.type==='screen'?pending.options:[]})}</div><div class="ed-stage-foot"><span>${hint}</span>${play.court==='full'?`<label class="ed-direction">进攻篮筐 <select data-field="direction" aria-label="进攻篮筐"><option value="right"${play.direction!=='left'?' selected':''}>右端</option><option value="left"${play.direction==='left'?' selected':''}>左端</option></select></label>`:`<span>朝 ${play.direction==='left'?'左':'右'} 篮进攻</span>`}</div></div><div class="ed-offcourt"><div class="ed-branch-controls"><span class="ed-subtle">防守情景</span>${play.scenarios?.length?`<select aria-label="防守情景" data-field="scenario">${play.scenarios.map((item)=>`<option value="${esc(item.id)}"${item.id===scenario?' selected':''}>${esc(item.name)}</option>`).join('')}</select>`:'<span class="ed-subtle">主情景</span>'}</div>${button('新增防守情景','branch',{icon:'branch'})}</div></section>`;
@@ -600,31 +932,69 @@
     }
     function roleChooser() {
       const item=pending;
-      return `<div class="ed-action-card warn"><strong>确认掩护参与者</strong><p>${item.options.length>1?'有多个掩护候选。选择掩护人后确认。':'场上关系未确定。选择动作参与者后确认。'}</p><div class="ed-player-choices" aria-label="掩护人候选">${item.options.map((id)=>`<button type="button" class="ed-chip-player${active(item.chosen===id)}" data-ed="candidate:${id}" aria-pressed="${item.chosen===id}" title="${nameOf(id)}" aria-label="${nameOf(id)}">${token(id)}</button>`).join('')||'<span class="ed-subtle">先放置掩护球员</span>'}</div><label class="ed-field">被掩护人<select data-field="screen-handler">${playerOptions(offense.filter(isPlaced),item.handler)}</select></label><label class="ed-field">对应防守人<select data-field="screen-defender">${playerOptions(defense.filter(isPlaced),item.defender)}</select></label><div class="ed-hstack">${button('确认掩护','confirm-screen',{primary:true,disabled:!item.chosen||!item.handler||!item.defender||item.chosen===item.handler})}${button('取消','cancel-action')}</div></div>`;
+      const choices=current().actions.map((action,index)=>action.kind==='screen'?[action,index]:null).filter(Boolean);
+      const replace=choices.length && item.actionIndex===null?`<label class="ed-field">现有掩护<select data-field="screen-replace"><option value="">保留现有并新增</option>${choices.map(([action,index])=>`<option value="${index}">${esc(actionSummary(action))}</option>`).join('')}</select></label>`:'';
+      return `<div class="ed-action-card warn"><strong>${item.manual?'新增无球掩护':'确认掩护参与者'}</strong><p>${item.manual?'选择掩护人、受益者和被阻挡的防守人。':item.options.length>1?'有多个掩护候选。选择掩护人后确认。':'场上关系未确定。选择动作参与者后确认。'}</p><div class="ed-player-choices" aria-label="掩护人候选">${item.options.map((id)=>`<button type="button" class="ed-chip-player${active(item.chosen===id)}" data-ed="candidate:${id}" aria-pressed="${item.chosen===id}" title="${nameOf(id)}" aria-label="${nameOf(id)}">${token(id)}</button>`).join('')||'<span class="ed-subtle">先放置掩护球员</span>'}</div><label class="ed-field">被掩护人<select data-field="screen-handler">${playerOptions(offense.filter(isPlaced),item.handler)}</select></label><label class="ed-field">对应防守人<select data-field="screen-defender">${playerOptions(defense.filter(isPlaced),item.defender)}</select></label>${replace}<div class="ed-hstack">${button('确认掩护','confirm-screen',{primary:true,disabled:!item.chosen||!item.handler||!item.defender||item.chosen===item.handler})}${button('取消','cancel-action')}</div></div>`;
     }
     function suggestion() {
       const item=pending;
       return `<div class="ed-action-card warn"><strong>建议${actions[item.action.kind]}${item.action.landing?'到'+item.action.landing:''}</strong><p>${esc(actionSummary(item.action))}</p><div class="ed-hstack">${button(item.preview?'关闭动作预览':'预看动作','suggest-preview')}${button('确认建议','confirm-suggest',{primary:true})}${button('手动选择','suggest-manual')}</div></div>`;
     }
     function composeCard() {
-      const {kind,player,target,landing,draw,preview:showPreview}=composer;
+      const {kind,player,target,landing,draw,preview:showPreview,goal,source,geometry}=composer;
       const canPaint=!['pass','shot','pullup','boxout','rebound'].includes(kind);
       const kinds=activeTool==='pass'?['pass','shot','pullup']:['run','dribble','defend','over','under','roll','pop','stepback','baseline','boxout','rebound'];
       const recommendation=routeSuggestion();
-      const valid=!!buildAction(kind,player,target,composer.waypoints,landing);
+      const valid=!!composedAction();
+      const displayed=source?.kind===kind?source:buildAction(kind,player,target,composer.waypoints,landing,goal);
+      const geometryLabel=(label,key,point)=>`<label class="ed-field">${label}<input data-field="action-fixed-${key}" data-original="${esc(pointText(point))}" value="${esc(geometry[key]??pointText(point))}" inputmode="text" placeholder="x,y"></label>`;
+      const locationFields=displayed?.points?.length>1?`<details class="ed-geometry-details"${Object.keys(geometry).length?' open':''}><summary>起点、终点与曲线</summary>${geometryLabel('起点 x,y','start',displayed.points[0])}${geometryLabel('终点 x,y','end',displayed.points.at(-1))}${shotKinds.has(kind)?geometryLabel('曲线控制点 x,y','curve',displayed.control):''}</details>`:'';
       return `<div class="ed-action-card"><strong>${composer.actionIndex!==null?'修改动作':'标注动作'}</strong>
         <label class="ed-field">动作<select data-field="action-kind">${kinds.map((id)=>`<option value="${id}"${kind===id?' selected':''}>${actions[id]}</option>`).join('')}</select></label>
         <label class="ed-field">${kind==='pass'?'出球人':'执行球员'}<select data-field="action-player">${playerOptions(ids.filter(isPlaced),player)}</select></label>
         ${kind==='pass'?`<label class="ed-field">接球人<select data-field="action-target">${playerOptions(ids.filter((id)=>isPlaced(id) && player && id!==player && id[0]===player[0]),target)}</select></label>`:''}
+        ${shotKinds.has(kind) && play.court==='full'?`<label class="ed-field">动作篮筐<select data-field="action-goal">${[['default','默认进攻篮筐'],['left','固定左端'],['right','固定右端'],['fixed','固定坐标']].filter(([id])=>id!=='fixed' || goal==='fixed').map(([id,label])=>`<option value="${id}"${goal===id?' selected':''}>${label}</option>`).join('')}</select></label>`:''}
         ${['roll','pop'].includes(kind)?`<label class="ed-field">落点说明<select data-field="action-landing"><option value="">使用场上站位</option>${(kind==='roll'?['高位','低位','禁区','篮下']:['外线','底角','侧翼']).map((item)=>`<option${landing===item?' selected':''}>${item}</option>`).join('')}</select></label>`:''}
         ${canPaint?`<div class="ed-hstack">${button(draw?'完成途经点':'补画途经点','action-draw',{active:draw,disabled:!player})}${composer.waypoints.length?button('清空途经点','action-clear'):''}</div>`:''}
         ${recommendation?`<div class="ed-route-suggestion"><span>路线经过短墙的${recommendation==='under'?'靠篮侧':'持球侧'}。</span>${button(`使用「${actions[recommendation]}」`,`suggest-route:${recommendation}`)}</div>`:''}
+        ${locationFields}
         <div class="ed-hstack">${button(showPreview?'关闭预览':'预看动作','action-preview',{disabled:!valid})}${button('确认动作','confirm-action',{primary:true,disabled:!valid})}${button('取消','cancel-action')}</div></div>`;
+    }
+    function eventCard() {
+      const {kind,from,target,result,receiver,intendedTarget,preview,source}=composer;
+      const field=(label,name,mode='text')=>`<label class="ed-field">${label}<input data-field="event-${name}" inputmode="${mode}" value="${esc(composer[name])}" spellcheck="false"></label>`;
+      const valid=!!eventDetails();
+      const opponents=ids.filter((id)=>isPlaced(id) && (!from || id[0]!==from[0]));
+      const teammates=ids.filter((id)=>isPlaced(id) && from && id!==from && id[0]===from[0]);
+      const options=[['possession','明确接管'],['dead','停在接触点或死球'],['loose','偏转或无明确接管']];
+      const guidance=prior()?.ball===from?'':'出球人和上一帧持球人不同，正式保存前需要核对。';
+      return `<div class="ed-action-card warn"><strong>${source?'修改球事件':'新增球事件'}</strong>
+        <label class="ed-field">事件<select data-field="event-kind">${Object.entries(eventKinds).map(([id,label])=>`<option value="${id}"${id===kind?' selected':''}>${label}</option>`).join('')}</select></label>
+        <label class="ed-field">${kind==='block'?'出手人':'出球人'}<select data-field="event-from">${playerOptions(ids.filter(isPlaced),from)}</select></label>
+        <label class="ed-field">${kind==='block'?'封盖人':'抢断人'}<select data-field="event-target">${playerOptions(opponents,target)}</select></label>
+        ${kind==='interception'?`<label class="ed-field">原拟接球人（可选）<select data-field="event-intendedTarget">${playerOptions(teammates,intendedTarget)}</select></label>`:''}
+        <div class="ed-field-grid">${field('放球点 x,y','origin')}${field('接触点 x,y','impact')}${field('放球时点 %','release','decimal')}${field('接触时点 %','contact','decimal')}</div>
+        <label class="ed-field">接触结果<select data-field="event-result">${options.filter(([id])=>kind==='block'||id==='possession').map(([id,label])=>`<option value="${id}"${id===result?' selected':''}>${label}</option>`).join('')}</select></label>
+        ${kind==='block' && result==='possession'?`<label class="ed-field">接管球员（默认封盖人）<select data-field="event-receiver">${playerOptions(ids.filter(isPlaced),receiver)}</select></label>`:''}
+        <details class="ed-geometry-details"${composer.route || composer.control || composer.after?' open':''}><summary>球路经过点与偏转</summary>
+          ${field('经过点，以分号分隔','route')}${field('曲线控制点 x,y（可选）','control')}${kind==='block' && result==='loose'?field('接触后经过点，以分号分隔','after'):''}</details>
+        <p class="ed-subtle" data-ui="event-guidance">${esc(guidance || (valid?'':'请核对两队角色、坐标及放球和接触时点。'))}</p>
+        <div class="ed-hstack">${[['release','放球前'],['flight','飞行中'],['contact','接触时'],['end','帧末']].map(([id,label])=>button(label,`event-preview:${id}`,{active:preview===id,disabled:!valid})).join('')}</div>
+        <div class="ed-hstack">${button(recordedFlight(current())?'替换为该球事件':'确认球事件','confirm-event',{primary:true,disabled:!valid})}${button('取消','cancel-action')}</div></div>`;
     }
     function confirmedActions() {
       const confirmed=current().actions.map((action,index)=>({action,index}));
       if (activeTool==='screen') confirmed.sort((a,b)=>Number(b.action.kind==='screen')-Number(a.action.kind==='screen'));
-      return confirmed.map(({action,index:i})=>{
+      const event=specialEvent(current());
+      if (!event && current().ballAction && !confirmed.some(({action})=>flightKinds.has(action.kind))) {
+        confirmed.push({action:current().ballAction,index:'legacy'});
+      }
+      const eventCard=event?`<div class="ed-action-card ok"><strong>${eventKinds[event.kind]}</strong>
+        <p>${esc(PL.eventAction?.(event).label || `${nameOf(event.target)}完成${eventKinds[event.kind]}。`)}</p>
+        ${participant(event.from,event.kind==='block'?'出手人':'出球人')}${participant(event.target,eventKinds[event.kind]+'人')}
+        <p>接触点 ${esc(pointText(event.points?.at(-1)))} · 过渡的 ${numberText(event.contact*100)}%</p>
+        <div class="ed-hstack">${button('修改球事件','edit-event')}${button('移除球事件','remove-event')}</div></div>`:'';
+      return eventCard+confirmed.map(({action,index:i})=>{
         const screenAction=action.kind==='screen';
         const handler=action.target || (rightNowBall()?.[0]==='o'?rightNowBall():'o1');
         const defender=action.defender || `d${handler.slice(1)}`;
@@ -643,10 +1013,15 @@
     function inspector() {
       const frame=current();
       const oldBall=prior()?.ball;
-      const focusCard=pending?.type==='screen'?roleChooser():pending?.type==='suggestion'?suggestion():composer?composeCard():'';
+      const focusCard=pending?.type==='screen'?roleChooser():pending?.type==='suggestion'?suggestion():composer?.type==='event'?eventCard():composer?composeCard():'';
       const ballFocus=activeTool==='ball'?`<label class="ed-field ed-ball-select">选择持球人<select data-field="set-ball"><option value="">无持球人</option>${ids.filter(isPlaced).map((id)=>`<option value="${id}"${id===frame.ball?' selected':''}>${nameOf(id)}</option>`).join('')}</select></label>`:'';
-      const details=`<div class="ed-inspector-section"><div class="ed-inspector-fields"><label class="ed-field">步骤标题<input data-field="title" maxlength="48" value="${esc(frame.title)}" placeholder="给这一步加标题"></label><label class="ed-field">教练讲解<textarea data-field="note" placeholder="补充这一步要看的细节">${esc(frame.note||'')}</textarea></label></div><div class="ed-selected-line"><b>球权</b>${frame.ball?token(frame.ball,true):''}<span>${esc(nameOf(frame.ball))}</span></div>${oldBall!==undefined&&oldBall!==frame.ball?`<p class="ed-subtle ed-ball-change">上一帧 ${esc(nameOf(oldBall))}</p>`:''}${ballFocus}</div>`;
-      const actionDetails=`<div class="ed-inspector-section"><h3>动作${frame.review?'<span class="ed-state-tag warn">待复核</span>':frame.actions.length?'<span class="ed-state-tag ok">已确认</span>':''}</h3>${frame.review?`<div class="ed-notice ed-compact">前后站位或顺序有变化，请核对动作落点。${button('已核对','review-done')}</div>`:''}${focusCard}${confirmedActions()}${!frame.actions.length&&!focusCard?`<p class="ed-subtle">${index?'如需描述传球、掩护或跑位，请选战术工具。':'先布置开场站位，再添加下一关键帧。'}</p>`:''}</div>`;
+      const trigger=frame.trigger || play.caseRef?`<label class="ed-field">触发与对位<textarea data-field="trigger" placeholder="记录触发动作和接手对位">${esc(frame.trigger||'')}</textarea></label>`:'';
+      const details=`<div class="ed-inspector-section"><div class="ed-inspector-fields"><label class="ed-field">步骤标题<input data-field="title" maxlength="48" value="${esc(frame.title)}" placeholder="给这一步加标题"></label><label class="ed-field">教练讲解<textarea data-field="note" placeholder="补充这一步要看的细节">${esc(frame.note||'')}</textarea></label>${trigger}</div><div class="ed-selected-line"><b>球权</b>${frame.ball?token(frame.ball,true):''}<span>${esc(nameOf(frame.ball))}</span></div>${oldBall!==undefined&&oldBall!==frame.ball?`<p class="ed-subtle ed-ball-change">上一帧 ${esc(nameOf(oldBall))}</p>`:''}${ballFocus}</div>`;
+      const error=transitionError(list(),index);
+      const hasAction=frame.actions.length || frame.ballAction || specialEvent(frame);
+      const review=frame.review || error;
+      const messaging=error || (frame.reviewNote?'动作已变更，请复核作者讲解与触发说明。':'前后站位或顺序有变化，请核对动作落点。');
+      const actionDetails=`<div class="ed-inspector-section"><h3>动作${review?'<span class="ed-state-tag warn">待复核</span>':hasAction?'<span class="ed-state-tag ok">已确认</span>':''}</h3>${review?`<div class="ed-notice ed-compact">${esc(messaging)}${button('已核对','review-done',{disabled:!!error})}</div>`:''}${focusCard}${confirmedActions()}${!hasAction&&!focusCard?`<p class="ed-subtle">${index?'如需描述传球、掩护或跑位，请选战术工具。':'先布置开场站位，再添加下一关键帧。'}</p>`:''}</div>`;
       const reviewActions=!!focusCard || activeTool==='screen';
       return `<aside class="ed-panel ed-inspector" aria-label="当前关键帧详情"><h2 class="ed-panel-label">当前关键帧<span class="ed-subtle">${index+1} / ${list().length}</span></h2><div class="ed-inspector-scroll">${timeOpen?timePanel():''}${reviewActions?actionDetails+details:details+actionDetails}</div>${timeOpen?'':timePanel()}<div class="ed-inspector-section ed-preview-from">${button('从当前帧预览','preview-current',{icon:'play'})}</div></aside>`;
     }
@@ -707,6 +1082,9 @@
       }
       if (pending?.type==='screen' && pending.options.includes(id)) {
         pending.chosen=id;
+      } else if (composer?.type==='event' && isPlaced(id)) {
+        if (composer.from && id[0]!==composer.from[0]) selectEventRole('target',id);
+        else selectEventRole('from',id);
       } else if (composer && isPlaced(id)) {
         if (composer.kind==='pass' && composer.player && id!==composer.player && id[0]===composer.player[0]) composer.target=id;
         else composer.player=id;
@@ -728,15 +1106,24 @@
     function setCourt(court,direction) {
       if (play.court===court && play.direction===direction) return;
       commit(()=>{
+        const oldCourt=play.court;
+        const oldDirection=play.direction;
         play.court=court;
         play.direction=direction;
         const branches=play.scenarios?.map((item)=>item.frames) || [play.frames];
-        const usesHoop=({kind})=>kind==='shot'||kind==='pullup'||kind==='rebound';
+        const usesHoop=(action)=>action && shotKinds.has(action.kind) && basketMode(action,oldCourt,oldDirection)==='default';
         for (const frames of branches) frames.forEach((frame,i)=>{
-          frame.actions=frame.actions.map((action)=>usesHoop(action)?recalculateAction(action,frame,frames[i-1]):action);
-          if (frame.ballAction && usesHoop(frame.ballAction)) {
-            frame.ballAction=recalculateAction(frame.ballAction,frame,frames[i-1]);
+          const previous=frames[i-1];
+          const adjust=(action)=>usesHoop(action)
+            ?actionGeometry({...action,goal:'default'},frame,previous,anchorsFor(action,frame,previous,oldCourt,oldDirection)):action;
+          const adjusted=frame.actions.map(adjust);
+          const ballAction=frame.ballAction?adjust(frame.ballAction):undefined;
+          if (!sameData(adjusted,frame.actions) || !sameData(ballAction,frame.ballAction)) {
+            frame.review=true;
+            markAuthoredReview(frame);
           }
+          frame.actions=adjusted;
+          if (ballAction) frame.ballAction=ballAction;
         });
         if (pending?.type==='suggestion') pending=null;
       });
@@ -804,7 +1191,7 @@
         case 'candidate': pending.chosen=value; selected=value; render(); break;
         case 'confirm-screen': screen(pending.chosen,pending.handler,pending.defender,pending.actionIndex); break;
         case 'cancel-action': pending=null; composer=null; activeTool='move'; render(); break;
-        case 'review-done': commit(()=>{current().review=false;}); break;
+        case 'review-done': commit(()=>{current().review=false;delete current().reviewNote;}); break;
         case 'suggest-preview': pending.preview=!pending.preview; render(); break;
         case 'confirm-suggest': applyAction(pending.action); break;
         case 'suggest-manual': {
@@ -815,8 +1202,17 @@
           render();
           break;
         }
-        case 'edit-action': initComposer(current().actions[Number(value)].kind,Number(value)); render(); break;
-        case 'remove-action': removeAction(Number(value)); break;
+        case 'edit-action': {
+          const actionIndex=value==='legacy'?value:Number(value);
+          const action=actionIndex==='legacy'?current().ballAction:current().actions[actionIndex];
+          if (action) {initComposer(action.kind,actionIndex);render();}
+          break;
+        }
+        case 'remove-action': removeAction(value==='legacy'?value:Number(value)); break;
+        case 'edit-event': initEvent(); render(); break;
+        case 'remove-event': removeEvent(); break;
+        case 'confirm-event': applyEvent(); break;
+        case 'event-preview': composer.preview=composer.preview===value?null:value; render(); break;
         case 'action-draw': composer.draw=!composer.draw; render(); break;
         case 'action-clear': composer.waypoints=[]; render(); break;
         case 'action-preview': composer.preview=!composer.preview; render(); break;
@@ -826,7 +1222,7 @@
           composer.preview=true;
           render();
           break;
-        case 'confirm-action': applyAction(buildAction(composer.kind,composer.player,composer.target,composer.waypoints,composer.landing),composer.actionIndex); break;
+        case 'confirm-action': applyAction(composedAction(),composer.actionIndex); break;
         case 'time-toggle': timeOpen=!timeOpen; render(); break;
         case 'time-mode': commit(()=>{play.timeMode=value;}); break;
         case 'preview': preview(false); break;
@@ -835,6 +1231,18 @@
         case 'close-modal': restoreFocus=modal==='save'?'save':'branch'; modal=''; render(); break;
         case 'dismiss-notice': notice=''; render(); break;
       }
+    }
+    function selectEventRole(role,id) {
+      if (role==='from') {
+        if (composer.anchors.start!=='fixed') {
+          composer.origin=pointText((composer.anchors.start==='departure'?coordinates(prior(),id):null) || coordinates(current(),id));
+        }
+        if (composer.target[0]===id[0]) composer.target='';
+        if (composer.intendedTarget===id || composer.intendedTarget[0]!==id[0]) composer.intendedTarget='';
+      } else if (composer.anchors.contact!=='fixed') {
+        composer.impact=pointText(coordinates(current(),id));
+      }
+      composer[role]=id;
     }
     function change(event) {
       const control=event.target;
@@ -853,13 +1261,30 @@
           render();
           break;
         case 'screen-defender': pending.defender=value; render(); break;
-        case 'action-kind': composer.kind=value; composer.landing=''; composer.draw=false; render(); break;
+        case 'screen-replace': if (value!=='') recognizeScreen(Number(value),true); break;
+        case 'event-kind':
+          composer.kind=value;
+          if (value==='interception') {composer.result='possession';composer.after='';composer.receiver='';}
+          else if (!composer.source || composer.source.kind!=='block') composer.result='dead';
+          render();
+          break;
+        case 'event-result':
+          composer.result=value;
+          if (value!=='loose') composer.after='';
+          render();
+          break;
+        case 'event-from': case 'event-target': selectEventRole(control.dataset.field.slice(6),value); render(); break;
+        case 'event-receiver': case 'event-intendedTarget': composer[control.dataset.field.slice(6)]=value; render(); break;
+        case 'action-kind':
+          composer.kind=value; composer.landing=''; composer.draw=false; composer.geometry={}; render();
+          break;
         case 'action-player':
           composer.player=value;
           if (!value || value===composer.target || composer.target[0]!==value[0]) composer.target='';
           render();
           break;
         case 'action-target': composer.target=value; render(); break;
+        case 'action-goal': composer.goal=value; render(); break;
         case 'action-landing': composer.landing=value; if (composer.preview) render(); break;
       }
     }
@@ -886,7 +1311,9 @@
         }
       });
       root.querySelector('.ed-use-time').textContent=`演示 ${numberText(times.at(-1)||0)} 秒`;
-      root.querySelectorAll('.ed-frame-note').forEach((caption,i)=>{if (!list()[i].review) caption.textContent=`${numberText(times[i])} 秒`;});
+      root.querySelectorAll('.ed-frame-note').forEach((caption,i)=>{
+        caption.textContent=list()[i].review || transitionError(list(),i)?'待复核':`${numberText(times[i])} 秒`;
+      });
     }
     function input(event) {
       const control=event.target;
@@ -899,7 +1326,26 @@
         branchName=control.value;
         return;
       }
-      if (!key || !['title','note'].includes(key) && !key.startsWith('time:')) return;
+      if (composer?.type==='event' && key?.startsWith('event-') && control.matches('input')) {
+        if (key==='event-origin' && control.value!==composer.origin) composer.anchors.start='fixed';
+        if (key==='event-impact' && control.value!==composer.impact) composer.anchors.contact='fixed';
+        composer[key.slice(6)]=control.value;
+        const valid=!!eventDetails();
+        root.querySelectorAll('[data-ed="confirm-event"],[data-ed^="event-preview:"]').forEach((button)=>button.disabled=!valid);
+        const guidance=root.querySelector('[data-ui="event-guidance"]');
+        if (guidance) guidance.textContent=prior()?.ball!==composer.from?'出球人和上一帧持球人不同，正式保存前需要核对。':
+          valid?'':'请核对两队角色、坐标及放球和接触时点。';
+        return;
+      }
+      if (composer && key?.startsWith('action-fixed-')) {
+        const field=key.slice('action-fixed-'.length);
+        if (control.value===control.dataset.original) delete composer.geometry[field];
+        else composer.geometry[field]=control.value;
+        const valid=!!composedAction();
+        root.querySelectorAll('[data-ed="confirm-action"],[data-ed="action-preview"]').forEach((button)=>button.disabled=!valid);
+        return;
+      }
+      if (!key || !['title','note','trigger'].includes(key) && !key.startsWith('time:')) return;
       if (!control.dataset.edHistory) {
         pushHistory();
         control.dataset.edHistory='true';
@@ -909,7 +1355,7 @@
         if (redoButton) redoButton.disabled=true;
       }
       draftChanged=true;
-      if (key==='title' || key==='note') {
+      if (key==='title' || key==='note' || key==='trigger') {
         current()[key]=control.value;
         if (key==='title') {
           root.querySelector('.ed-frame-current span').textContent=textOf(current());
@@ -919,7 +1365,15 @@
         const rowIndex=Number(key.split(':')[1]);
         const raw=control.value.trim();
         const value=timeNumber(raw);
-        list()[rowIndex][modesFor(play)]=!raw?null:Number.isFinite(value)?value:control.value;
+        const frames=list();
+        const mode=modesFor(play);
+        const edited=!raw?null:Number.isFinite(value)?value:control.value;
+        if (frames[rowIndex][mode]!==edited) {
+          frames[rowIndex][mode]=edited;
+          for (const frame of frames.slice(Math.max(0,rowIndex-1),rowIndex+2)) {
+            if (frame.ballEvent || frame.ballAction || frame.actions.length) frame.review=true;
+          }
+        }
         updateTimeInline();
       }
       persist();

@@ -11,6 +11,7 @@
   };
   const appliedTeachingRoutes = new Set();
   const categories = ['挡拆', '半场进攻', '个人攻防', '边线球与底线球', '人盯人防守', '区域防守', '其他'];
+  const teachingSources = ['基础示范', 'NBA 案例', 'WNBA 案例', 'CBA 案例', 'FIBA 案例'];
   const icons = {
     plus: '<path d="M12 5v14M5 12h14"/>', search: '<circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/>',
     grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1"/><rect x="13.5" y="3.5" width="7" height="7" rx="1"/><rect x="3.5" y="13.5" width="7" height="7" rx="1"/><rect x="13.5" y="13.5" width="7" height="7" rx="1"/>',
@@ -135,6 +136,12 @@
       ...clone(play), id: PL.newId(), title: `${play.title}（副本）`, side: 'personal',
       source: undefined, related: undefined, scenarios: undefined, referenceUrl: undefined, frames
     };
+    if (play.caseRef) {
+      draft.caseRef = clone({
+        ...play.caseRef, title: play.title, source: play.source,
+        game: play.game, referenceUrl: play.referenceUrl, referenceLabel: play.referenceLabel
+      });
+    }
     try {
       PL.saveDraft(draft);
       PL.toast('已复制到我的战术');
@@ -304,13 +311,15 @@
     const tags = (play.tags || []).slice(0,2);
     const frameCount = (play.frames?.length || play.scenarios?.[0]?.frames?.length) || 0;
     const description = play.description || (status==='草稿' ? '继续布置站位和关键帧。' : '');
-    return `<article class="tactic-card">
+    const competition = teaching && play.caseRef ? play.game?.competition : '';
+    return `<article class="tactic-card"${competition ? ` data-case-id="${e(play.id)}"` : ''}>
       <a href="${href}" data-route="${destination}" class="card-open" aria-label="${e(play.title)}，${teaching?'查看演示':status==='草稿'?'继续编辑':'打开回放'}">
         <div class="card-court">${cardCourt(play,teaching)}</div>
         <div class="card-content">
         <div class="card-labels"><span class="card-category">${e((teaching ? play.family : null) || play.category || (play.court==='full'?'全场':'半场'))}</span>
           ${teaching?`<span class="source-label">${e(play.source || '基础示范')}</span>`:`<span class="status-chip ${status==='已保存'?'saved':status==='草稿'?'draft':'updated'}"><span></span>${status}</span>`}</div>
           <h3>${e(play.title || '未命名战术')}</h3>
+          ${competition ? `<p class="card-match">${e(competition)}</p>` : ''}
           ${description?`<p class="card-desc">${e(description)}</p>`:''}
           ${tags.length?`<div class="card-tags">${tags.map(tag=>`<span>${e(tag)}</span>`).join('')}</div>`:''}
         </div>
@@ -385,7 +394,7 @@
           <label class="search-field">${i('search',18)}<span class="sr-only">搜索</span>
           <input type="search" data-field="q" value="${e(local.q)}" placeholder="${teaching?'搜索战术、动作或球队':'搜索我的战术'}" autocomplete="off"></label>
           ${filterSelect('category',teaching?'全部战术家族':'全部分类',sideCats,local.category)}
-          ${teaching?filterSelect('source','全部来源',['基础示范','NBA 案例'],local.source):''}
+          ${teaching?filterSelect('source','全部来源',teachingSources,local.source):''}
           ${filterSelect('tag','全部标签',sideTags,local.tag)}
           <button type="button" class="btn ghost clear-filters" data-clear>清除筛选</button>
         </div>`;
@@ -398,8 +407,10 @@
       const data = entries.filter(({play,record}) => {
         if (teaching && (play.side!==local.side || (local.source && play.source!==local.source))) return false;
         if (!teaching && ((local.status==='draft' && !record.draft) || (local.status==='saved' && !record.formal))) return false;
+        const game = play.game;
         const searchTerms = teaching
-          ? [play.title,play.category,play.family,play.description,...(play.tags||[]),...(play.aliases||[]),...(play.keywords||[])]
+          ? [play.title,play.category,play.family,play.description,play.league,game?.competition,game?.team,game?.opponent,
+            ...(game?.aliases||[]),...(play.tags||[]),...(play.aliases||[]),...(play.keywords||[])]
           : [play.title];
         const name = searchTerms.join(' ').toLowerCase();
         return (!q || name.includes(q) || (q==='pick and roll' && play.id==='roll')) &&

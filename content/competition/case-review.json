@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 1,
+  "cases": {
+    "nba-spurs-horns-backdoor": {
+      "status": "approved",
+      "contentSha256": "629691d254709f577eaab49e2bc85a961014e04c1667795b5dd4c90884007ea7",
+      "frames": ["03","04","05","06","07","08","09"],
+      "reason": "前三拍假掩护、06–09 控球再传及首要出球点均验收通过。",
+      "evidence": ["Grantland 录像拆解核对假掩护与后门，ESPN 逐回合核对第四节 3:31 邓肯助攻吉诺比利追平", "隔离 Chrome 优先批逐课检查及 T04：05 原样确认、无关编辑与重新保存维持出球点 [22,51]"]
+    },
+    "nba-warriors-drive-kick-extra-pass": {
+      "status": "approved", "contentSha256": "70e7226154de1b1f89f5689898111b97058e855cb3f7a7c2f1267e50ab8ff267", "frames": ["03","07","08","09"],
+      "reason": "击地说明、固定出球点及中段教学补画已核对。",
+      "evidence": ["《旧金山纪事报》描述汤普森击地传球和后续传导，NBA 官方逐回合核对最终一次助攻", "隔离 Chrome T03 复制与 T04 八条起点验收：03 [46,64]、07 [69,64]；08–09 保留教学补画标注"]
+    },
+    "nba-warriors-high-post-split": {
+      "status": "approved", "contentSha256": "c6ce2a0124ad6cde0d1d3b235af67e7f746a6168817ccd567a3032efcc7e02f0", "frames": ["05","06","11"],
+      "reason": "先内切、再外拉的教学观察顺序和反扣终结已核对。",
+      "evidence": ["Golden State of Mind 录像解释高位分切，NBA 官方集锦核对反扣", "隔离 Chrome T03 比对原始路线与正式副本、逐帧核对 05、06、11 的教学观察顺序"]
+    },
+    "nba-spurs-roll-skip-corner": {
+      "status": "approved", "contentSha256": "bab150e4602ee8e64fb979b9fe6aaef6c3f68b01bbcb6dfe7739659db9c60d94", "frames": ["03","04","07","09"],
+      "reason": "持续短墙、衔接补画及跨场出球均通过逐课检查。",
+      "evidence": ["Sports Illustrated 和 CBS Sports 分别核对邓肯掩护、协防与底角出手", "隔离 Chrome 核对 03–04 短墙、07 补画、09 跨场传球，390 像素导出检查确认墙色可辨"]
+    },
+    "nba-spurs-transition-give-back-three": {
+      "status": "approved",
+      "contentSha256": "8c072cbc2c87d82406aaf06db426699b571c2717a4e8d845fc243977550943b8",
+      "frames": ["03","06","07","08","09","10","11"],
+      "reason": "回传终结序列及两段传球起点通过逐课核对。",
+      "evidence": ["ESPN 逐回合确认第四节 5:35 丹尼·格林接迪奥助攻反超至 90 比 88，CBS Sports 录像拆解还原攻线", "隔离 Chrome 优先批逐课检查及 T04：03 [27,52]、06 [61,37] 复核，07–11 外撤、突破、回传与接投的球权和阶段一致"]
+    },
+    "nba-suns-spain-roll": {
+      "status": "approved", "contentSha256": "34e6fb58e7d08e687219eed723db62e1f7c34e6dc663c44cc9bb91abbe971494", "frames": ["03","04","06"],
+      "reason": "第一墙和第二道无球墙可辨，空过渡可补画并单独编辑。",
+      "evidence": ["NBA 录像解析及赛报核对第一次有球掩护、背掩护与顺下终结", "隔离 Chrome 核对 03–04 第一墙，06 补画 o2 给 o5 对 d5 的无球墙并单独编辑"]
+    },
+    "nba-nuggets-dho-pullup": {
+      "status": "approved", "contentSha256": "29c6335dd43fe96ae96d69b6adce03dae14ba977bac9b6309e58356de53729ce", "frames": ["05","06","07","08","11"],
+      "reason": "以短传示意手递手，真实短墙、换防顺序与急停出手分别可读。",
+      "evidence": ["掘金官方录像分析核对手递手、阿德巴约换防和默里急停三分", "隔离 Chrome 核对 05 交接示意标签、06–08 球权换防、11 急停以及移动端导出"]
+    },
+    "wnba-baseline-return-corner": {
+      "status": "approved", "contentSha256": "a43178f06c13b3151428b73088482f5a6facfe895735a720faf34987b7fc9efa", "frames": ["01","02","03","04","12"],
+      "reason": "底线外发球、连续进场和完整 12 帧出图均通过。",
+      "evidence": ["WNBA 官方录像分析与逐回合核对底线发球、回接及底角三分", "隔离 Chrome 实测窄屏界外锚点与首传，核对 04 进场和 12 帧 PNG 打包导出"]
+    },
+    "wnba-decoy-stagger-back-screen": {
+      "status": "approved", "contentSha256": "b214ca877b7ea2f7d1829013b5b2d9df28d0f9da3827c9a8cac9680db09b8e21", "frames": ["01","02","03","04","05","06","07","08"],
+      "reason": "边线发球进场连续，假掩护外观和真墙编辑保真通过。",
+      "evidence": ["WNBA 暂停后回合分析和王牌官方战报支持佯设双掩护、背掩护与上篮", "隔离 Chrome 按帧核对三拍假掩护和 08 真墙，实改真墙并复核保存后的动作"]
+    },
+    "cba-baseline-lob": {
+      "status": "approved", "contentSha256": "c811bbbeb50a4e9ce5961be9556ac25b8405d9632685f79d0e2611e01f738ae4", "frames": ["01","02","03","04","05","06","07","08","09","10"],
+      "reason": "界外长传轴线、接球点和右篮终结按教学示意放行。",
+      "evidence": ["新京报和辽沈晚报核对 1.7 秒、顾全后场底线长传和沈梓捷空接绝杀", "隔离 Chrome 修改默认篮筐、正式保存与刷新后，第 10 帧仍终结到右篮 [90.67,50]，界外起点与首传已核对"]
+    },
+    "cba-ucla-sideline": {
+      "status": "approved", "contentSha256": "96004c3a04da8029f7cd50d094f2d07ad2aa468e9f9b3a399554ade36fa80afb", "frames": ["01","02","03","04","05","06","07","08"],
+      "reason": "边线发球、两道短墙及交接示意已保真验收。",
+      "evidence": ["WolfUp 解读实战中的 UCLA 边线球与手递手，新华社战报核对半决赛第二场和挡拆背景", "隔离 Chrome 检查边线与进场，实际编辑两道短墙并检查第 07 帧的走位和球权示意"]
+    },
+    "fiba-serbia-gortat-screen": {
+      "status": "approved", "contentSha256": "f30799f8c721575fcb5a6a051cd835aee7da93655a0acf57ac88e677a95fc8fc", "frames": ["03","04","08","09"],
+      "reason": "两次掩护可见，末段原样确认保留防守人 d5。",
+      "evidence": ["FIBA 专题索引可读，描述约基奇篮下挡住协防；可打开的 NBA 战报核对比赛，FIBA 教练术语第 41 页核对 Gortat 机制", "隔离 Chrome 逐帧核对两次短墙，12-09 编辑原样确认仍指向防守人 d5"]
+    },
+    "fiba-serbia-box-one-reversal": {
+      "status": "approved",
+      "contentSha256": "6d1ca47ba42702aecc369ad68abb7adc60e729dd9d87512cb6a5f2f973bae857",
+      "frames": ["03","05","08"],
+      "reason": "教学补画、回传起点保真及修改接球者后的正式版同步已通过验收。",
+      "evidence": ["Sporting News 实况确认第三节、专盯与约维奇得分使比分来到 63 比 54，另链 FIBA 全场", "隔离 Chrome 优先批及 T04：08 保持 [60,48]，有意换接球者后球权、目标与图形同步，修正后可另存"]
+    },
+    "fiba-belgium-corner-reversal": {
+      "status": "approved",
+      "contentSha256": "de68dd323a0f2d460d653b86107a830555a5800e1741ff2cf3c91e9513661056",
+      "frames": ["01","02","03","04","05","06","07","08","09","10","11"],
+      "reason": "首五帧明确教学补画，反超球的时间来源和编辑保真已核实。",
+      "evidence": ["Eurosport 实况记录比赛剩 17.8 秒、比分转为 65 比 64，FIBA 官方技术资料及录像核对赛事与终结", "隔离 Chrome 优先批及 T04：03 原样确认保留 [28,45]，01–05 补画说明和 06–11 突分接投逐帧通过"]
+    },
+    "nba-raptors-box-and-one": {
+      "status": "approved", "contentSha256": "aa6a996331ed0dd6561faf23a2a3f605cdff7e58b2444f968ff95e837e59529f", "frames": ["03","06","09"],
+      "reason": "实战合成说明、三方向触发及原样确认起点已核对。",
+      "evidence": ["NBA 录像解析核对范弗利特专盯和另四人联防，Sports Illustrated 核对总决赛第二场末节调整", "隔离 Chrome 核对 03 [26,45]，03、06、09 分别记录右翼、同侧底角和对侧侧翼的轮转触发"]
+    },
+    "nba-lakers-scram-switch": {
+      "status": "approved", "contentSha256": "a6cdabe9f56361c17f446add3d1fdecc1182dc8f6df984589983b2eacc5fe914", "frames": ["02","03","08","09","10","11"],
+      "reason": "两次掩护与交接角色通过核对，末拍急停出手可见。",
+      "evidence": ["掘金官方复盘核对首次换出错位、第二次改守和默里急停三分，技术报告辅助定位", "隔离 Chrome 核对 08 接管及换出角色、10 二次换防、11 急停图示与文字"]
+    },
+    "wnba-hedge-low-help": {
+      "status": "approved", "contentSha256": "7811228abaab03524980df0ed131dbae95d535990c7110d6a25e749eee858851", "frames": ["03","04","05","06","07","08","10","11"],
+      "reason": "03–05 维持同一教学墙位，顺下后消失。临时代防、归位与外扑触发顺序已验收。",
+      "evidence": ["WNBA 官方录像分析及片段核对帕克的掩护、布伦森延误、福尔斯先护顺下以及末段外线出手", "隔离 Chrome 390 像素画面与三张 1800×1120 实导 PNG 均保留 03–05 的短墙、角度和三角色；06 无墙，06–08、10–11 的现有教学触发顺序已核对"]
+    },
+    "wnba-inbound-lane-jump": {
+      "status": "approved",
+      "contentSha256": "fb3c5cce5869dfb4677f6f94344ae906188db76eb56dde122c074bbe9bd8e640",
+      "frames": ["01","02","03","04","05","06","07","08","11"],
+      "reason": "源回合、界外出球、d5 接管和显式右篮已分别核对并通过编辑、回放和导出。",
+      "evidence": ["WNBA 技术报告第 20 页核对 31.6 秒抢断和 28.5 秒上篮，直连 HTTP 200 的 The IX 明确原拟接球人史密斯", "实际 Chrome T06：接触 4.100 秒，重录及改角色/点位、精细步进、拖动、复制正式保存刷新、PNG/ZIP 与右篮锚定均通过"]
+    },
+    "wnba-matchup-zone-elbow": {
+      "status": "approved", "contentSha256": "5745c33f7939405ff32deda2253d25897f2538b5e37a929a1c5a33619f30212e", "frames": ["06","09"],
+      "reason": "明确联防战术背景和教学回合边界，实际核对肘区接人和转移后外扑。",
+      "evidence": ["Basketball Insiders 录像分析核对肘区对位转换，WNBA 可直接访问的官方记分报告确认对阵与水星末节 15 分", "隔离 Chrome 核对默认防守侧、06 防守 3 号接管进攻 5 号及 09 弱侧防守 4 号外扑"]
+    },
+    "cba-full-court-press": {
+      "status": "approved",
+      "contentSha256": "cd6216915accaaf8452f9c4bc34a47ca01b2de68e34a0d833057a5257eb43e77",
+      "frames": ["01","02","03","04","10","11"],
+      "reason": "报道支持全场紧逼策略，锚点、首传、截断及后续球权以源于实战的教学编排放行。",
+      "evidence": ["北京青年报核对首场末节多次全场紧逼，直连 HTTP 200 的中新社战报记录末节紧逼连续制造失误", "实际 Chrome T06：首传起点 [1.6,49]，6.320 秒 d2 在 [34,30] 接管，重录编辑、复制正式保存刷新及 PNG/ZIP 均通过"]
+    },
+    "cba-post-double": {
+      "status": "approved",
+      "contentSha256": "8666ed422c96ac36e7e7e75873aba17cc17a22cfa5ddb6dd049a96b9f5487d3f",
+      "frames": ["04","06","07","10","11"],
+      "reason": "国家体育总局报告支持低位夹击，源于实战的教学编排；首批课程浏览、关键触发及个人作品验收通过。",
+      "evidence": ["中新网首回合战报直连 HTTP 200，国家体育总局原文与当场文字直播可核对夹击背景", "tests/competition-ui.mjs --first-batch：五段阶段及球权、比赛出处、复制及正式保存通过"]
+    },
+    "cba-two-three-zone": {
+      "status": "approved",
+      "contentSha256": "c9c0451c90a19772ce369c7f04129903d8e9857ab810877bc72f9504222f5a82",
+      "frames": ["08","09","10","11"],
+      "reason": "齐鲁晚报访谈原文确认北控开局布置二三联防；以可访问的新京报战报作为对阵背景入口；首批课程验收通过。",
+      "evidence": ["新京报实际直连 HTTP 200；齐鲁晚报 A14 归档可由索引核查访谈正文、本机直连返回 403", "tests/competition-ui.mjs --first-batch：弱侧转移、扑防与篮板四帧及球权、来源、个人副本和正式保存通过"]
+    },
+    "fiba-france-hedge-recover-block": {
+      "status": "approved",
+      "contentSha256": "f8740569620b69b6da72f341594fda31457285964c193009c723a3cb9160ea2b",
+      "frames": ["03","04","12"],
+      "reason": "比赛封盖来源、短墙和截短触点已核对，播放与编辑保存及回退一致。",
+      "evidence": ["FIBA 复盘确认封盖角色和末攻顺序，Olympic Games 的国际奥委会全场主链直连 HTTP 200", "实际 Chrome T06：5.160 秒在 [81,56] 停住且无持球，重录与换筐不会重锚，正式保存刷新、离线副本回退及 PNG/ZIP 均通过"]
+    },
+    "fiba-spain-italy-blitz-rotate": { "status": "pending", "frames": ["03","04","06","07","09","11"], "reason": "FIBA 官方全场作为录像定位；ADB Hoops 作者原刊策略页可由全文索引核查，宿主直连 404，原镜像只有目录和特定节选。下轮用可访问策略页或带时间的录像核验，再完成短顺下、d4/d3 扑位和图形导出。" }
+  }
+}

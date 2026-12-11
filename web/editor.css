@@ -72,6 +72,10 @@
 .ed-route-suggestion{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px;border-radius:4px;background:#f3e8d7;color:#70432c;font-size:12px}
 .ed-action-card .ed-hstack{gap:6px}
 .ed-action-card .ed-button{min-height:27px;padding:4px 7px;font-weight:600;font-size:12px}
+.ed-field-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.ed-geometry-details{border-top:1px solid var(--ed-border);padding-top:6px}
+.ed-geometry-details summary{cursor:pointer;font-size:12px;color:var(--ed-muted)}
+.ed-action-card .ed-geometry-details .ed-field{margin-top:6px}
 .ed-participant{display:flex;align-items:center;gap:6px;font-size:12px}
 .ed-participant small{margin-left:auto;color:var(--ed-muted);font-size:11px}
 .ed-participant .ed-token{width:19px;height:19px;font-size:11px}

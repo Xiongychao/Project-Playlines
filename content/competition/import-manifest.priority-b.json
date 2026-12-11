@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "competition-v1-a-priority-b",
+  "caseIds": [
+    "cba-post-double",
+    "cba-two-three-zone",
+    "nba-spurs-horns-backdoor",
+    "nba-spurs-transition-give-back-three",
+    "fiba-serbia-box-one-reversal",
+    "fiba-belgium-corner-reversal"
+  ]
+}

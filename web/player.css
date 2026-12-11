@@ -25,6 +25,18 @@
 .pl-head p { margin: 9px 0 0; color: var(--pl-muted); font-size: 14px; }
 .pl-head .pl-reference { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; color: var(--pl-accent); font-size: 13px; text-decoration: underline; text-underline-offset: 2px; }
 .pl-reference svg { width: 13px; height: 13px; }
+.pl-case-source { margin: 0 0 19px; border: 1px solid var(--pl-line); border-radius: 9px; background: var(--pl-bg); }
+.pl-case-source summary { padding: 10px 13px; cursor: pointer; font-size: 14px; }
+.pl-case-source summary span { margin-inline-start: 8px; color: var(--pl-muted); font-size: 13px; }
+.pl-case-source summary:focus-visible { outline: 2px solid var(--pl-accent); outline-offset: 3px; }
+.pl-case-source dl, .pl-case-source ul { padding: 0 13px 12px; margin: 0; overflow-wrap: anywhere; }
+.pl-case-source dl { display: grid; gap: 8px; }
+.pl-case-source dl div { display: grid; grid-template-columns: minmax(76px, auto) minmax(0, 1fr); gap: 6px 12px; }
+.pl-case-source dt, .pl-case-source dd { margin: 0; font-size: 13px; line-height: 1.45; }
+.pl-case-source dt { font-weight: 650; }
+.pl-case-source dd { color: var(--pl-muted); }
+.pl-case-source ul { display: grid; gap: 5px 16px; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); list-style: none; }
+.pl-case-source .pl-reference { color: var(--pl-accent); font-size: 13px; text-decoration: underline; text-underline-offset: 2px; }
 .pl-head-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .pl-actions-extra { display: flex; gap: 8px; flex-wrap: wrap; }
 .pl-button {
@@ -159,6 +171,8 @@
 .pl-commentary h3 { line-height: 1.25; margin: 9px 0 6px; font-size: 19px; letter-spacing: -.035em; }
 .pl-commentary p { margin: 0; color: var(--pl-muted); font-size: 13px; line-height: 1.6; }
 .pl-commentary .pl-commentary-action { color: var(--pl-ink); font-weight: 650; margin-bottom: 5px; }
+.pl-trigger { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--pl-line); }
+.pl-trigger h4 { margin: 0 0 4px; font-size: 13px; }
 .pl-frame-list { display: grid; list-style: none; margin: 0; padding: 0 8px 9px; gap: 4px; }
 .pl-frame-list button {
   width: 100%;
@@ -261,7 +275,7 @@ html:has(.pl-present) { overflow: hidden; }
 .pl-present .pl-head h1 { font-size: clamp(21px, 2.75vw, 32px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-present .pl-head-actions { flex: none; }
 .pl-present .pl-crumb, .pl-present .pl-head p, .pl-present .pl-actions-extra, .pl-present .pl-tabs,
-.pl-present .pl-rail, .pl-present .pl-head .pl-reference { display: none; }
+.pl-present .pl-rail, .pl-present .pl-head .pl-reference, .pl-present .pl-case-source { display: none; }
 .pl-present .pl-workspace { height: 100%; align-items: stretch; grid-template-columns: minmax(0, 1fr); }
 .pl-present .pl-stage { display: flex; flex-direction: column; min-height: 435px; color: var(--pl-ink); }
 .pl-present .pl-stage-main { flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }

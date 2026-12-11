@@ -6,6 +6,7 @@
   const height = 560;
   const halfRightRimX = 770;
   const fullLeftRimX = 84;
+  const boundary = { left: 38, right: 862, top: 31, bottom: 529 };
   const mirrorCourt = `translate(${width} 0) scale(-1 1)`;
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
   const colors = {
@@ -46,6 +47,29 @@
   PL.sampleCourtPath = (points, fraction) => {
     const track = makeTrack(points.map(px));
     return track.length > 0 ? pct(track.at(track.length * fraction)) : points[0];
+  };
+
+  PL.courtPathProgress = (points, position) => {
+    const path = points.map(px);
+    const [x, y] = px(position);
+    let length = 0;
+    let closest = Infinity;
+    let along = 0;
+    for (let i = 1; i < path.length; i += 1) {
+      const [ax, ay] = path[i - 1];
+      const dx = path[i][0] - ax;
+      const dy = path[i][1] - ay;
+      const segment = Math.hypot(dx, dy);
+      if (segment === 0) continue;
+      const portion = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / segment ** 2));
+      const gap = Math.hypot(x - ax - dx * portion, y - ay - dy * portion);
+      if (gap < closest) {
+        closest = gap;
+        along = length + segment * portion;
+      }
+      length += segment;
+    }
+    return length ? along / length : 0;
   };
 
   function halfLines(dark) {
@@ -107,9 +131,18 @@
   function separateTokens(players) {
     const extents = [width, height];
     const constrain = (value, axis) => Math.max(27, Math.min(extents[axis] - 27, value));
+    const nudge = (token, delta, sign) => token.drawn.map((value, axis) => {
+      const moved = constrain(value + sign * delta[axis], axis);
+      if (token.edge?.axis !== axis) return moved;
+      const edge = token.edge;
+      return edge.line + edge.inward * Math.max(33, (moved - edge.line) * edge.inward);
+    });
     const tokens = players.filter(player => player.placed !== false && /^[od][1-5]$/.test(player.id)).map(player => {
       const at = px([player.x, player.y]);
-      return { ...player, at, drawn: at.map(constrain), radius: 19.5 };
+      const edge = inboundEdge(player.inbound, at);
+      const drawn = at.map(constrain);
+      if (edge) drawn[edge.axis] = edge.line + edge.inward * 33;
+      return { ...player, at, drawn, edge, radius: 19.5 };
     });
     for (let first = 0; first < tokens.length; first += 1) {
       for (let second = first + 1; second < tokens.length; second += 1) {
@@ -134,14 +167,27 @@
           const delta = d
             ? [(b.drawn[0] - a.drawn[0]) / d, (b.drawn[1] - a.drawn[1]) / d]
             : [Math.cos(angle), Math.sin(angle)];
-          a.drawn = a.drawn.map((value, axis) => constrain(value - delta[axis] * overlap / 2, axis));
-          b.drawn = b.drawn.map((value, axis) => constrain(value + delta[axis] * overlap / 2, axis));
+          const shift = delta.map(value => value * overlap / 2);
+          a.drawn = nudge(a, shift, -1);
+          b.drawn = nudge(b, shift, 1);
           adjusted = true;
         }
       }
       if (!adjusted) break;
     }
     return tokens;
+  }
+
+  function inboundEdge(kind, [x, y]) {
+    if (kind === 'baseline') {
+      if (x < boundary.left) return { axis: 0, line: boundary.left, inward: 1 };
+      if (x > boundary.right) return { axis: 0, line: boundary.right, inward: -1 };
+    }
+    if (kind === 'sideline') {
+      if (y < boundary.top) return { axis: 1, line: boundary.top, inward: 1 };
+      if (y > boundary.bottom) return { axis: 1, line: boundary.bottom, inward: -1 };
+    }
+    return null;
   }
 
   function outline(id, radius, fill, stroke, strokeWidth, extra = '') {
@@ -151,13 +197,13 @@
       : `<rect x="${-radius}" y="${-radius}" width="${radius * 2}" height="${radius * 2}" rx="${radius * .22}" ${attrs} />`;
   }
 
-  function tokenSvg({ id, at, drawn, radius }, frame, options, palette) {
+  function tokenSvg({ id, at, drawn, edge, radius }, frame, options, palette) {
     const offense = id[0] === 'o';
     const fill = offense ? palette.offense : palette.defense;
     const held = frame.ball === id;
     const selected = (options.selected ?? frame.selected) === id;
     const candidate = (options.candidates ?? frame.candidates ?? []).includes(id);
-    const tether = distance(at, drawn) > 2.5
+    const tether = !edge && distance(at, drawn) > 2.5
       ? `<path d="M${point(at)}L${point(drawn)}" stroke="${fill}" stroke-width="2" opacity=".8" />` : '';
     return `${tether}<g transform="translate(${point(drawn)})" data-player="${id}">
       ${held ? outline(id, radius + 6, 'none', '#8e5821', 7)
@@ -169,6 +215,15 @@
       <text y="1" text-anchor="middle" dominant-baseline="central" font-family="Arial, sans-serif" font-weight="700"
         font-size="${radius + 1}" fill="${palette.tokenInk}" pointer-events="none">${id[1]}</text>
       ${held && options.showBall && !frame.flying ? `<circle cx="${radius * .78}" cy="${radius * -.79}" r="5" fill="#ffdc72" stroke="#743e23" stroke-width="1.7" />` : ''}
+    </g>`;
+  }
+
+  function inboundMarker({ id, at, drawn, edge }, palette) {
+    if (!edge) return '';
+    const fill = id[0] === 'o' ? palette.offense : palette.defense;
+    return `<g data-inbound-anchor="${id}" data-anchor="${point(at)}" pointer-events="none" fill="none">
+      <path d="M${point(at)}L${point(drawn)}" stroke="${fill}" stroke-width="2.6" stroke-dasharray="5 4" />
+      <circle cx="${at[0]}" cy="${at[1]}" r="6" fill="${fill}" stroke="${palette.tokenStroke}" stroke-width="2.7" />
     </g>`;
   }
 
@@ -189,6 +244,42 @@
   PL.actionKind = normalizedKind;
   PL.actionTeam = actionTeam;
 
+  const ballEventKinds = new Set(['interception', 'block']);
+  const ballRouteKinds = new Set(['pass', 'shot', 'pullup', 'rebound', ...ballEventKinds]);
+  const isPoint = point => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite);
+  const rosterId = id => typeof id === 'string' && /^[od][1-5]$/.test(id);
+  PL.ballEventKinds = ballEventKinds;
+  PL.isBallRouteAction = action => ballRouteKinds.has(normalizedKind(action.kind));
+  PL.transitionEvent = frame => {
+    const event = frame?.ballEvent;
+    return event && ballEventKinds.has(event.kind) && event.confirmed !== false &&
+      rosterId(event.from) && rosterId(event.target) && event.from[0] !== event.target[0] &&
+      [event.release, event.contact].every(Number.isFinite) && event.release >= 0 &&
+      event.release < event.contact && event.contact <= 1 &&
+      Array.isArray(event.points) && event.points.length >= 2 && event.points.every(isPoint)
+      ? event : null;
+  };
+
+  PL.eventOutcome = event => event?.result === 'possession'
+    ? (rosterId(event.receiver) ? event.receiver : event.target) : null;
+  PL.eventAction = event => {
+    const playerName = id => `${id[0] === 'o' ? '进攻' : '防守'} ${id[1]} 号`;
+    const heldBy = PL.eventOutcome(event);
+    const contact = event.kind === 'interception'
+      ? `${playerName(event.target)}截断${playerName(event.from)}的传球`
+      : `${playerName(event.target)}封盖${playerName(event.from)}的出手`;
+    const result = heldBy ? `${playerName(heldBy)}接管` : event.result === 'dead' ? '无持球，死球' : '无持球';
+    return {
+      kind: event.kind,
+      team: event.target[0] === 'd' ? 'defense' : 'offense',
+      player: event.target, from: event.from, target: event.target,
+      points: event.points,
+      control: isPoint(event.control) ? event.control : null,
+      after: Array.isArray(event.after) && event.after.length >= 2 && event.after.every(isPoint) ? event.after : null,
+      label: `${contact}，${result}`,
+    };
+  };
+
   function sampledCurve(start, control, end) {
     return Array.from({ length: 32 }, (_, i) => {
       const t = i / 31;
@@ -200,12 +291,41 @@
     const kind = normalizedKind(action.kind);
     const points = (action.points || []).filter(p => Array.isArray(p) && p.length === 2).map(px);
     const at = action.at ? px(action.at) : points.at(-1);
-    const arc = ['shot', 'pullup', 'rebound'].includes(kind);
+    const arc = ['shot', 'pullup', 'rebound'].includes(kind) || ballEventKinds.has(kind) && !!action.control;
     const control = arc && points.length === 2
       ? action.control ? px(action.control) : [mix(points[0], at, .5)[0], Math.min(points[0][1], at[1]) - 48]
       : null;
     const path = control ? sampledCurve(points[0], control, at) : points;
     return { kind, at, arc, path, control };
+  }
+
+  function wallShape(at, angle, palette) {
+    return `<path data-screen-glyph="" transform="translate(${point(at)}) rotate(${angle})"
+      d="M-5-18H5L9 18H-9Z" fill="#f5c16f" stroke="${palette.wall}" stroke-width="2.5" stroke-linejoin="round" />`;
+  }
+
+  function visibleWall(at, angle, tokens, palette) {
+    const radians = angle * Math.PI / 180;
+    const across = [Math.cos(radians), Math.sin(radians)];
+    const along = [-across[1], across[0]];
+    const clear = ([x, y]) => x >= 22 && x <= width - 22 && y >= 22 && y <= height - 22 &&
+      tokens.every(({ drawn, radius }) => {
+        const [dx, dy] = [drawn[0] - x, drawn[1] - y];
+        const tangent = dx * along[0] + dy * along[1];
+        const normal = dx * across[0] + dy * across[1];
+        return Math.hypot(Math.max(0, Math.abs(tangent) - 18), normal) >= radius + 12;
+      });
+    if (clear(at)) return null;
+    const vectors = [across, across.map(value => -value), along, along.map(value => -value),
+      ...[Math.PI / 4, Math.PI * .75, Math.PI * 1.25, Math.PI * 1.75].map(offset =>
+        [Math.cos(radians + offset), Math.sin(radians + offset)])];
+    const display = [28, 36, 44, 52, 62, 74].flatMap(length =>
+      vectors.map(([x, y]) => [at[0] + x * length, at[1] + y * length])).find(clear);
+    if (!display) return null;
+    return { display, svg: `<g data-screen-mark="" data-anchor="${point(at)}" pointer-events="none">
+      <path d="M${point(at)}L${point(display)}" fill="none" stroke="${palette.wall}" stroke-width="2.4" stroke-dasharray="4 3" />
+      ${wallShape(display, angle, palette)}
+    </g>` };
   }
 
   PL.flightOnCourt = (action, fraction) => {
@@ -220,8 +340,7 @@
     const { kind, at, arc, path } = geometry;
     if (!at) return '';
     if (kind === 'screen') {
-      return `<path transform="translate(${point(at)}) rotate(${Number(action.angle || 0)})"
-        d="M-5-18H5L9 18H-9Z" fill="#f5c16f" stroke="${palette.wall}" stroke-width="2.5" stroke-linejoin="round" />`;
+      return wallShape(at, Number(action.angle) || 0, palette);
     }
     if (kind === 'boxout') {
       return `<path transform="translate(${point(at)}) rotate(${Number(action.angle || 0)})"
@@ -264,13 +383,31 @@
       });
     }
     const command = `M${shaft.map(point).join('L')}`;
-    const dash = kind === 'pass' ? '8 9' : kind === 'rebound' ? '13 5 3 5' : '';
+    const dash = kind === 'pass' || kind === 'interception' ? '8 9' : kind === 'rebound' ? '13 5 3 5' : '';
     const style = `fill="none" stroke-linejoin="round" stroke-linecap="round" ${dash ? `stroke-dasharray="${dash}"` : ''}`;
     const thickness = kind === 'pass' ? 3.6 : 4.4;
     return `<path d="${command}" stroke="${palette.routeHalo}" stroke-width="${thickness + 2.4}" ${style} />
       <path d="${command}" stroke="${stroke}" stroke-width="${thickness}" ${style} />
       <polygon points="${point(tip)} ${point(left)} ${point(right)}" fill="${stroke}" />
-      ${kind === 'rebound' ? `<circle cx="${at[0]}" cy="${at[1]}" r="${(receiver?.radius || 3) + 6}" fill="none" stroke="${stroke}" stroke-width="2" />` : ''}`;
+      ${kind === 'rebound' ? `<circle cx="${at[0]}" cy="${at[1]}" r="${(receiver?.radius || 3) + 6}" fill="none" stroke="${stroke}" stroke-width="2" />` : ''}
+      ${action.after ? `<path d="M${action.after.map(p => point(px(p))).join('L')}" fill="none"
+        stroke="${stroke}" stroke-width="3.6" stroke-dasharray="4 5" stroke-linecap="round" />` : ''}`;
+  }
+
+  function eventMarker(at, action, tokens, palette) {
+    const nearest = tokens.find(token => distance(at, token.drawn) < token.radius + 5);
+    const r = nearest ? distance(at, nearest.drawn) + nearest.radius + 10 : 12;
+    const details = `fill="none" stroke-linecap="round" stroke-linejoin="round"`;
+    const glyph = action.kind === 'block'
+      ? `<path d="M${-r * .75} ${-r * .75}L${r * .75} ${r * .75} M${r * .75} ${-r * .75}L${-r * .75} ${r * .75}"
+        ${details} visibility="${nearest ? 'hidden' : 'visible'}" />
+        <path d="M0 ${-r - 5}L${r + 5} 0 0 ${r + 5} ${-r - 5} 0Z" ${details} />`
+      : `<circle cx="0" cy="0" r="${r}" ${details} />`;
+    return `<g data-event-marker="${action.kind}" data-contact="${point(at)}" pointer-events="none"
+      transform="translate(${point(at)})">
+      <g stroke="${palette.routeHalo}" stroke-width="7">${glyph}</g>
+      <g stroke="${action.team === 'defense' ? palette.defenseRoute : palette.offenseRoute}" stroke-width="3.3">${glyph}</g>
+    </g>`;
   }
 
   function noteLeader(tokens, routes, flight) {
@@ -308,21 +445,35 @@
     const dark = options.theme === 'dark';
     const palette = dark ? nightColors : colors;
     const tokens = separateTokens(frame.players || []);
-    const routes = (frame.actions || []).concat(options.previewActions || []).filter(action => {
+    const event = PL.transitionEvent(frame);
+    const actions = frame.actions || [];
+    const routes = (event ? actions.filter(action => !PL.isBallRouteAction(action)) : actions)
+      .concat(event ? [PL.eventAction(event)] : [], options.previewActions || []).filter(action => {
       const structural = normalizedKind(action.kind) === 'screen';
       return filter === 'all' || actionTeam(action) === filter || structural;
     });
-    const routesWithGeometry = routes.map(action => ({ action, geometry: routeGeometry(action) }));
+    const routesWithGeometry = routes.map(action => {
+      const geometry = routeGeometry(action);
+      const glyph = geometry.kind === 'screen' && geometry.at
+        ? visibleWall(geometry.at, Number(action.angle) || 0, tokens, palette) : null;
+      return { action, geometry, glyph };
+    });
     const flight = Array.isArray(frame.flying) ? px(frame.flying) : null;
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"
       class="pl-court ${html(options.className)}" data-unit-width="${width}" data-unit-height="${height}" role="img"
+      ${frame.eventPhase ? `data-event-phase="${html(frame.eventPhase)}"` : ''}
       aria-label="${html(options.label || '篮球战术球场，进攻和防守各 1 至 5 号')}">
       <g pointer-events="none">${floor(options.court === 'full', options.direction, dark, palette)}</g>
-      <g pointer-events="none">${routesWithGeometry.map(({ action, geometry }) =>
-        `<g data-action-kind="${html(geometry.kind)}" data-action-team="${html(actionTeam(action))}" data-action-player="${html(action.player)}">${actionSvg(action, geometry, tokens, palette)}</g>`).join('')}
-        ${options.notes ? noteLeader(tokens, routesWithGeometry.map(({ geometry }) => geometry), flight) : ''}
+      <g pointer-events="none">${routesWithGeometry.map(({ action, geometry, glyph }) =>
+        `<g data-action-kind="${html(geometry.kind)}" data-action-team="${html(actionTeam(action))}" data-action-player="${html(action.player)}"${glyph ? ' visibility="hidden"' : ''}>${actionSvg(action, geometry, tokens, palette)}</g>`).join('')}
+        ${routesWithGeometry.map(({ glyph }) => glyph?.svg || '').join('')}
+        ${options.notes ? noteLeader(tokens, routesWithGeometry.map(({ geometry, glyph }) =>
+          glyph ? { ...geometry, at: glyph.display } : geometry), flight) : ''}
       </g>
+      ${tokens.map(token => inboundMarker(token, palette)).join('')}
       ${tokens.map(token => tokenSvg(token, frame, options, palette)).join('')}
+      ${routesWithGeometry.filter(({ geometry }) => ballEventKinds.has(geometry.kind) && geometry.at)
+        .map(({ action, geometry }) => eventMarker(geometry.at, action, tokens, palette)).join('')}
       ${options.showBall && flight ? `<circle cx="${flight[0]}" cy="${flight[1]}" r="7" fill="#ffd173" stroke="#844228" stroke-width="2" />` : ''}
     </svg>`;
   };

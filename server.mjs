@@ -1,12 +1,15 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import generate from './api/generate.mjs';
-import { build, builtFiles, output } from './scripts/build.mjs';
+import { build, builtFiles, competitionMode, output } from './scripts/build.mjs';
 
+const host = process.env.HOST || '127.0.0.1';
+if (competitionMode === 'acceptance' && !['127.0.0.1', '::1', 'localhost'].includes(host)) {
+  throw new Error('全量实战验收服务只允许监听本机回环地址。');
+}
 await build();
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml' };
 const known = new Set(builtFiles);
-const host = process.env.HOST || '127.0.0.1';
 const port = Number(process.env.PORT || 4317);
 createServer(async (request, response) => {
   try {

@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { build, builtFiles, output } from './build.mjs';
+import { build, builtFiles, competitionMode, output } from './build.mjs';
 
+if (competitionMode === 'acceptance') throw new Error('全量实战验收数据仅供本地验收，不能打包为公开 Worker。');
 const revision = await build();
 const assetText = await Promise.all(builtFiles.map(async (file) => [file, await readFile(new URL(file, output), 'utf8')]));
 const modules = await Promise.all(['generation.mjs', 'generation-http.mjs'].map((file) =>

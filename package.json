@@ -11,6 +11,7 @@
     "start": "node --env-file-if-exists=.env server.mjs",
     "test": "node --test tests/generation.test.mjs",
     "test:browser": "node tests/prd.mjs",
-    "test:generate": "node tests/generation-ui.mjs"
+    "test:generate": "node tests/generation-ui.mjs",
+    "test:competition": "node --test tests/competition-data.test.mjs tests/competition-render.test.mjs && node tests/competition-ui.mjs"
   }
 }

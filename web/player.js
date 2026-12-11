@@ -6,12 +6,11 @@
   const motionKinds = new Set(['run', 'dribble', 'defend', 'over', 'under', 'roll', 'pop', 'stepback', 'baseline']);
   const tabLabels = { play: '回放', images: '图片', steps: '步骤', text: '文字' };
   const tolerance = 0.0005;
+  const eventPrecision = 1e-9;
   const emptyFrame = { title: '起始站位', players: [], actions: [], ball: null };
   const esc = (value) => PL.escape(value ?? '');
   const icon = (name) => PL.icon(name, 16) || '';
   const displayTime = (value) => Number(value).toFixed(1);
-  const lerp = (a, b, ratio) => a + (b - a) * ratio;
-  const mix = (a, b, ratio) => [lerp(a[0], b[0], ratio), lerp(a[1], b[1], ratio)];
   const areaLabel = (play) => play.court === 'full' ? '全场' : '半场';
   const sideLabel = { personal: '个人战术', offense: '进攻教学', defense: '防守教学' };
 
@@ -26,7 +25,12 @@
   }
 
   function activeActions(frame, filter) {
-    return actionsOf(frame).filter((action) => filter === 'all' || PL.actionTeam(action) === filter);
+    const actions = actionsOf(frame);
+    const event = PL.transitionEvent(frame);
+    const current = event
+      ? actions.filter(action => !PL.isBallRouteAction(action)).concat(PL.eventAction(event))
+      : actions;
+    return current.filter((action) => filter === 'all' || PL.actionTeam(action) === filter);
   }
 
   function frameTitle(frame, index) {
@@ -77,11 +81,6 @@
     return current.value + currentTime - time;
   }
 
-  function pointOnPath(start, end, points, portion) {
-    if (!points?.length) return mix(start, end, portion);
-    return PL.sampleCourtPath([start, ...points.slice(1, -1), end], portion);
-  }
-
   function movementPortion(player, start, flight, release, ratio) {
     const origin = flight?.points?.[0];
     if (!origin || flight.player !== player.id || PL.actionKind(flight.kind) === 'rebound') return ratio;
@@ -90,20 +89,47 @@
     return after <= before ? Math.min(1, ratio / release) : Math.max(0, (ratio - release) / (1 - release));
   }
 
+  function authorMovement(path, anchor, phase, ratio) {
+    const portion = PL.courtPathProgress(path, anchor);
+    if (phase > 0 && ratio <= phase) return portion * ratio / phase;
+    if (phase < 1) return portion + (1 - portion) * (ratio - phase) / (1 - phase);
+    return portion;
+  }
+
+  function eventPlayback(event, ratio, previousBall) {
+    // Times are computed from decimal durations; the same contact is reachable by seek, step and playback.
+    const reached = phase => ratio + eventPrecision >= phase;
+    if (!reached(event.release)) return { ball: previousBall, flying: null, eventPhase: 'before' };
+    if (!reached(event.contact)) {
+      const portion = (ratio - event.release) / (event.contact - event.release);
+      return {
+        ball: null, flying: PL.flightOnCourt(PL.eventAction(event), Math.max(0, portion)), eventPhase: 'flight',
+      };
+    }
+    const ball = PL.eventOutcome(event);
+    const { after } = PL.eventAction(event);
+    const flying = !ball && after && event.contact < 1
+      ? PL.sampleCourtPath(after, Math.max(0, (ratio - event.contact) / (1 - event.contact))) : null;
+    return { ball, flying, eventPhase: 'contact' };
+  }
+
   function seekFrame(frames, times, time) {
-    const nextIndex = times.findIndex((value) => value >= time - tolerance);
+    const nodePrecision = index => PL.transitionEvent(frames[index]) || PL.transitionEvent(frames[index + 1])
+      ? eventPrecision : tolerance;
+    const nextIndex = times.findIndex((value, index) => value >= time - nodePrecision(index));
     if (nextIndex < 0) return { frame: frames.at(-1), index: frames.length - 1, atNode: true };
     const next = frames[nextIndex];
-    if (nextIndex === 0 || Math.abs(time - times[nextIndex]) < tolerance) {
-      return { frame: { ...next, actions: actionsOf(next) }, index: nextIndex, atNode: true };
+    const event = PL.transitionEvent(next);
+    if (nextIndex === 0 || Math.abs(time - times[nextIndex]) < nodePrecision(nextIndex)) {
+      const settled = event ? { ball: PL.eventOutcome(event), flying: null, eventPhase: 'settled' } : {};
+      return { frame: { ...next, ...settled, actions: actionsOf(next) }, index: nextIndex, atNode: true };
     }
 
     const previous = frames[nextIndex - 1];
     const ratio = (time - times[nextIndex - 1]) / (times[nextIndex] - times[nextIndex - 1]);
     const actions = actionsOf(next);
     const movement = next.motionActions ? actions.concat(next.motionActions) : actions;
-    const flight = next.ballAction || movement.find(({ kind, points }) =>
-      ['pass', 'shot', 'pullup', 'rebound'].includes(PL.actionKind(kind)) && points?.length > 1);
+    const flight = event ? null : next.ballAction || movement.find(action => PL.isBallRouteAction(action) && action.points?.length > 1);
     const flightKind = flight && PL.actionKind(flight.kind);
     const isShot = ['shot', 'pullup'].includes(flightKind);
     const release = isShot ? 0.55 : flightKind === 'rebound' ? 0.12 : 0.2;
@@ -111,11 +137,21 @@
       const start = previous.players.find(({ id }) => id === player.id);
       if (!start || start.placed === false || player.placed === false) return player;
       const action = movement.find(({ player: actor, kind }) => actor === player.id && motionKinds.has(PL.actionKind(kind)));
-      const portion = movementPortion(player, start, flight, release, ratio);
-      const [x, y] = pointOnPath([start.x, start.y], [player.x, player.y], action?.points, portion);
-      return { ...player, x, y };
+      const path = [[start.x, start.y], ...(action?.points?.slice(1, -1) || []), [player.x, player.y]];
+      let portion = movementPortion(player, start, flight, release, ratio);
+      if (player.id === event?.from) portion = authorMovement(path, event.points[0], event.release, ratio);
+      else if (player.id === event?.target) portion = authorMovement(path, event.points.at(-1), event.contact, ratio);
+      else if (next.ballEvent && flight?.player === player.id && flightKind !== 'rebound' && flight.points?.length) {
+        portion = authorMovement(path, flight.points[0], release, ratio);
+      }
+      const [x, y] = PL.sampleCourtPath(path, portion);
+      const inbound = player.inbound || start.inbound;
+      return { ...player, ...(inbound ? { inbound } : {}), x, y };
     });
 
+    if (event) {
+      return { frame: { ...next, players, actions, ...eventPlayback(event, ratio, previous.ball) }, index: nextIndex, atNode: false };
+    }
     let ball = previous.ball;
     let flying = null;
     if (flight && ratio >= release) {
@@ -152,15 +188,41 @@
     try { localStorage.setItem(`playlines.player.${id}`, JSON.stringify(settings)); } catch {}
   }
 
-  function referenceLink(play) {
-    if (!play.referenceUrl) return '';
+  function safeLink(value) {
     try {
-      const url = new URL(play.referenceUrl);
-      if (url.protocol === 'https:' && !url.username && !url.password) {
-        return `<a class="pl-reference" href="${esc(url.href)}" target="_blank" rel="noopener noreferrer">${esc(play.referenceLabel || '查看比赛来源')} ${icon('external')}</a>`;
-      }
+      const url = new URL(value);
+      if (url.protocol === 'https:' && !url.username && !url.password) return url.href;
     } catch {}
     return '';
+  }
+
+  function referenceLink(url, label) {
+    const href = safeLink(url);
+    return href ? `<a class="pl-reference" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(label || '查看比赛来源')} ${icon('external')}</a>` : '';
+  }
+
+  function caseDetails(play) {
+    const game = play.caseRef?.game || (play.caseRef && play.game);
+    if (!game) return null;
+    const label = play.side === 'personal' || !play.side ? '案例出处' : '实战案例出处';
+    const lesson = game.reconstruction || '';
+    const matchup = [game.team, game.opponent].filter(Boolean).join(' 对 ');
+    const fields = [
+      ['赛事', [game.date, game.competition].filter(Boolean).join(' · ')],
+      ['双方', matchup], ['比赛定位', game.locator], ['来源可证实', game.evidence], ['复原边界', game.designNotes],
+    ].filter(([, value]) => value);
+    const sources = (game.sources || []).filter(source => safeLink(source.url));
+    return { label, lesson, fields, sources };
+  }
+
+  function caseMarkup(details) {
+    if (!details) return '';
+    const { label, lesson, fields, sources } = details;
+    return `<details class="pl-case-source" data-ui="case-source"><summary><strong>${esc(label)}</strong>
+      ${lesson ? `<span>${esc(lesson)}</span>` : ''}</summary>
+      <dl>${fields.map(([name, value]) => `<div><dt>${esc(name)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
+      ${sources.length ? `<ul>${sources.map(source => `<li>${referenceLink(source.url, source.label)}</li>`).join('')}</ul>` : ''}
+    </details>`;
   }
 
   function chooseText(frame, previous, filter, index, timing) {
@@ -172,6 +234,8 @@
       meta: frameMeta(index, timing),
       action: actions.join('；'),
       note: note || '',
+      trigger: frame.trigger?.trim() || '',
+      teaching: frame.teaching?.trim() || '',
       ball,
     };
   }
@@ -264,6 +328,7 @@
 
     const scenarios = play.scenarios || [];
     const isPersonal = play.side === 'personal' || !play.side;
+    const source = caseDetails(play);
     const branches = (isPersonal || play.side === 'defense') && scenarios.length > 0;
     const roleFilter = isPersonal ? 'all' : play.side;
     const optionsForFilter = [
@@ -358,7 +423,7 @@
             </nav>
             <h1>${esc(play.title || '未命名战术')}</h1>
             <p>${esc([play.category, areaLabel(play), '五对五', preview ? '草稿预览' : isPersonal ? '正式版本' : play.source].filter(Boolean).join(' · '))}</p>
-            ${referenceLink(play)}
+            ${source ? '' : referenceLink(play.referenceUrl, play.referenceLabel)}
           </div>
           <div class="pl-head-actions">
             <div class="pl-actions-extra">
@@ -368,6 +433,7 @@
             <span data-ui="present-toggle"></span>
           </div>
         </header>
+        ${caseMarkup(source)}
         ${isPersonal && !preview ? `<div class="pl-tabs" role="tablist" aria-label="战术版本">${Object.entries(tabLabels).map(([key, label]) => `<button class="pl-tab" type="button" role="tab" aria-selected="${state.tab === key}" data-command="tab" data-value="${key}">${label}</button>`).join('')}</div>` : ''}
         <div data-ui="subhead"></div>
         <div data-ui="view" role="tabpanel"></div>
@@ -446,6 +512,8 @@
           <section class="pl-commentary">
             <div class="pl-commentary-head"><h2 class="pl-section-heading">当前讲解</h2><span data-ui="frame-status"></span></div>
             <h3 data-ui="comment-title"></h3><p class="pl-commentary-action" data-ui="comment-action"></p><p data-ui="comment-note"></p>
+            <div class="pl-trigger" data-ui="trigger" hidden><h4>触发与对位</h4><p data-ui="comment-trigger"></p></div>
+            <div class="pl-trigger" data-ui="teaching-note" hidden><h4>教学补画</h4><p data-ui="comment-teaching"></p></div>
           </section>
           <section class="pl-rail-frames">
             <div class="pl-rail-head"><h2 class="pl-section-heading">关键帧</h2><span class="pl-frame-indicator">${frames.length} 帧</span></div>
@@ -496,8 +564,13 @@
       refs['comment-title'].textContent = details.title;
       refs['comment-action'].textContent = details.action;
       refs['comment-note'].textContent = details.note || (details.action ? '' : '查看两队站位与当前球权。');
+      refs.trigger.hidden = !details.trigger;
+      refs['comment-trigger'].textContent = details.trigger;
+      refs['teaching-note'].hidden = !details.teaching;
+      refs['comment-teaching'].textContent = details.teaching;
       refs.notes.hidden = !state.notes;
-      refs.notes.textContent = [details.action, details.note].filter(Boolean).join('。') || '场外边注 · 识别两队队员、站位与持球外环。';
+      refs.notes.textContent = [details.action, details.note, details.trigger ? `触发与对位 · ${details.trigger}` : '',
+        details.teaching ? `教学补画 · ${details.teaching}` : ''].filter(Boolean).join('。') || '场外边注 · 识别两队队员、站位与持球外环。';
       viewRoot.querySelectorAll('.pl-frame-list button').forEach((node) => {
         if (Number(node.dataset.index) === index) node.setAttribute('aria-current', 'step');
         else node.removeAttribute('aria-current');
@@ -584,6 +657,8 @@
             ${details.action ? `<p>${esc(details.action)}</p>` : ''}
             <p class="pl-step-ball">球权 · ${esc(details.ball)}</p>
             ${details.note ? `<p>${esc(details.note)}</p>` : ''}
+            ${details.trigger ? `<p>触发与对位 · ${esc(details.trigger)}</p>` : ''}
+            ${details.teaching ? `<p>教学补画 · ${esc(details.teaching)}</p>` : ''}
             <div class="pl-card-actions"><button type="button" class="pl-button" data-command="jump" data-index="${index}">${icon('play')}看这一帧</button></div>
           </div>
         </article>`;
@@ -607,14 +682,18 @@
       <div class="pl-textboard">
         <h3>${esc(play.title || '未命名战术')}${currentScenario() ? ` · ${esc(currentScenario().name)}` : ''}</h3>
         <p>${esc(openingText())}</p>
-        <ol>${textItems().map((item) => `<li><strong>${esc(item.meta)} · ${esc(item.title)}</strong>${item.action ? `<p>${esc(item.action)}</p>` : ''}<p>球权 · ${esc(item.ball)}</p>${item.note ? `<p>${esc(item.note)}</p>` : ''}</li>`).join('')}</ol>
+        <ol>${textItems().map((item) => `<li><strong>${esc(item.meta)} · ${esc(item.title)}</strong>${item.action ? `<p>${esc(item.action)}</p>` : ''}<p>球权 · ${esc(item.ball)}</p>${item.note ? `<p>${esc(item.note)}</p>` : ''}${item.trigger ? `<p>触发与对位 · ${esc(item.trigger)}</p>` : ''}${item.teaching ? `<p>教学补画 · ${esc(item.teaching)}</p>` : ''}</li>`).join('')}</ol>
       </div>`;
     }
 
     function textForClipboard() {
       const scenario = currentScenario()?.name;
-      const lines = textItems().map((item) => [`${item.meta} · ${item.title}`, item.action, `球权 · ${item.ball}`, item.note].filter(Boolean).join('\n'));
-      return [`${play.title || '未命名战术'}${scenario ? ` · ${scenario}` : ''}`, openingText(), ...lines].join('\n\n');
+      const lines = textItems().map((item) => [`${item.meta} · ${item.title}`, item.action, `球权 · ${item.ball}`, item.note,
+        item.trigger ? `触发与对位 · ${item.trigger}` : '',
+        item.teaching ? `教学补画 · ${item.teaching}` : ''].filter(Boolean).join('\n'));
+      const provenance = source ? [source.label, source.lesson, ...source.fields.map(([label, value]) => `${label} · ${value}`),
+        ...source.sources.map(({ label, url }) => `${label || '来源'} · ${safeLink(url)}`)].filter(Boolean).join('\n') : '';
+      return [`${play.title || '未命名战术'}${scenario ? ` · ${scenario}` : ''}`, openingText(), provenance, ...lines].filter(Boolean).join('\n\n');
     }
 
     function openImage(index, groupMode = false) {
