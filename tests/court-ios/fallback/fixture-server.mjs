@@ -21,6 +21,16 @@ function initialize(id) {
 }
 const fixtureServer = createServer((req,res) => {
   const request = new URL(req.url,'http://localhost');
+  if (request.pathname === '/launch') {
+    const id = request.searchParams.get('id');
+    if (!fixtureIds.includes(id)) return res.writeHead(404).end();
+    res.writeHead(200, { 'content-type':'text/html; charset=utf-8', 'cache-control':'no-store' });
+    res.end(`<!doctype html><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1">
+      <style>body{margin:20px;font:17px system-ui}.landscape{display:none}@media (orientation:landscape){.landscape{display:block}}a{display:block;padding:12px}</style>
+      <h1>Playlines Safari 测试</h1><p class="landscape">横屏就绪</p>
+      <a href="/device-fixture?id=${id}">打开验收战术</a>`);
+    return;
+  }
   if (request.pathname === '/device-fixture') {
     const id = request.searchParams.get('id');
     if (!fixtureIds.includes(id)) return res.writeHead(404).end();

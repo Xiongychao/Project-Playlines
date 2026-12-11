@@ -414,6 +414,46 @@ async function editTimeline(page,base,results) {
   results.push({ test:'CB-T12.3', size:'D', court:'full', direction:'right', entry:'insert-duplicate-reorder', ids:ordered.map(({id})=>id), blocked:'event moved after a frame with incompatible possession' });
 }
 
+async function touchBoardScroll(page,base,results) {
+  const id='court-f1-half-right';
+  const original=courtFixture(id);
+  for (const viewport of [viewports.P,{width:568,height:240}]) {
+    await page.setViewportSize(viewport);
+    await page.evaluate(play=>PL.saveFormal(play),original);
+    await openEditor(page,base,id);
+    const stage=page.locator('.ed-court');
+    await stage.scrollIntoViewIfNeeded();
+    const {x,y}=await stage.evaluate(element=>{
+      const box=element.getBoundingClientRect();
+      return { x:box.left+8, y:Math.min(box.bottom,visualViewport.height)-14 };
+    });
+    const scroll=()=>page.evaluate(()=>window.scrollY);
+    const before=await scroll();
+    const target=offset=>[{x,y:y-offset,id:1}];
+    const cdp=await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:target(0)});
+    for (const offset of [20,40,60,80,100]) {
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:target(offset)});
+      await page.waitForTimeout(20);
+    }
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await cdp.detach();
+    const after=await eventually(async()=>{
+      const value=await scroll();
+      assert.ok(value>=before+45,'Touch pan beginning on empty court scrolls toward editor tools');
+      await page.waitForTimeout(90);
+      near(await scroll(),value,1,'Native page pan has settled');
+      return value;
+    });
+    assert.equal((await rows(page,id)).draft,null,'Touch pan does not move or select a player');
+    const destination=[25,67];
+    await dragOnBoard(page,'half','d5',destination,true);
+    const stored=position(frameAt((await rows(page,id)).draft,0),'d5');
+    nearPair(stored,destination,.3,'Player keeps native drag while blank court is scrollable');
+    results.push({test:'CB-T12.1',entry:'blank-court-pan-then-touch-drag',viewport,before,after,stored});
+  }
+}
+
 async function copyLesson(page,base,lessonId,params) {
   await go(page,base,'player',lessonId,params);
   const source=await page.evaluate(id=>PL.getPlay(id),lessonId);
@@ -557,6 +597,7 @@ export async function exerciseCourtEditor(browser,base=process.env.PLAYLINES_URL
           await sourceFidelity(page,base,results);
           await reviewFidelity(page,base,results);
         }
+        if (size==='P') await touchBoardScroll(page,base,results);
       } finally {
         await context.close();
       }

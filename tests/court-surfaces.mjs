@@ -117,6 +117,57 @@ function fixedPlan(court) {
 }
 
 const iframe = page => page.frameLocator('iframe[title="战术应用预览"]');
+const shortLandscapes = {
+  L480: { width:480, height:240 },
+  L568: { width:568, height:240 },
+  L640: { width:640, height:240 },
+  L750: { width:750, height:292 },
+};
+const previewViewports = { D:viewports.D, P:viewports.P, L:viewports.L, ...shortLandscapes };
+
+async function compactPortable(view) {
+  const metrics = await view.locator('#ready').evaluate(root => {
+    const range = node => {
+      const { left,top,right,bottom,width,height } = node.getBoundingClientRect();
+      return { left,top,right,bottom,width,height };
+    };
+    const field = root.querySelector('[data-court-field]');
+    const { x,y,width,height } = field.getBBox();
+    const matrix = field.getScreenCTM();
+    const start = new DOMPoint(x,y).matrixTransform(matrix);
+    const end = new DOMPoint(x+width,y+height).matrixTransform(matrix);
+    return {
+      viewport:[window.visualViewport.width,window.visualViewport.height],
+      court:[start.x,start.y,end.x,end.y],
+      transport:range(root.querySelector('.transport')),
+      targets:[...root.querySelectorAll('.transport :is(button,input), #frames button:first-child')].map(range),
+      xOverflow:document.documentElement.scrollWidth-document.documentElement.clientWidth,
+    };
+  });
+  const [width,height]=metrics.viewport;
+  const [left,top,right,bottom]=metrics.court;
+  assert.ok(left>=-1 && top>=-1 && right<=width+1 && bottom<=height+1, 'Full painted court visible in the landscape panel');
+  assert.ok(right<=metrics.transport.left+1, 'Landscape controls sit beside the court');
+  assert.ok(metrics.targets.every(target =>
+    target.width>=44 && target.height>=44 && target.left>=-1 && target.top>=-1 &&
+    target.right<=width+1 && target.bottom<=height+1), 'All primary touch controls and first frame are visible with 44 px targets');
+  assert.ok(metrics.xOverflow<=1);
+  return metrics;
+}
+
+async function compactPreview(page,frame,viewport) {
+  const element = page.locator('iframe[title="战术应用预览"]');
+  await element.evaluate(node => node.scrollIntoView({block:'start'}));
+  const frameRect = await element.boundingBox();
+  assert.ok(frameRect.y>=-1 && frameRect.y+frameRect.height<=viewport.height+1, 'Preview iframe fits the visual viewport');
+  const scrollY = await page.evaluate(() => window.scrollY);
+  const metrics = await compactPortable(frame);
+  await frame.locator('#next').tap();
+  near(Number(await frame.locator('#time').inputValue()),.1,.002,'Short landscape touch step');
+  near(await page.evaluate(() => window.scrollY),scrollY,1,'Preview touch does not scroll its containing page');
+  return { frameRect,...metrics };
+}
+
 async function generate(page, prompt) {
   const wait = page.waitForResponse(response => response.url().endsWith('/api/generate') && response.request().method() === 'POST');
   await page.getByLabel('你的战术需求').fill(prompt);
@@ -227,8 +278,7 @@ async function verifyAI(browser, modelRequests, replacement, proxy) {
       await iframe(page).locator('#ready').waitFor();
       assert.match(await page.locator('.creator-result small').innerText(), /在线 AI 生成/);
       const hoop = await checkBasket(iframe(page),court);
-      for (const key of ['D','P','L']) {
-        const viewport = viewports[key];
+      for (const [key,viewport] of Object.entries(previewViewports)) {
         const check = await browser.newContext({ viewport, hasTouch:key !== 'D', isMobile:key !== 'D', acceptDownloads:true });
         const preview = await check.newPage();
         try {
@@ -243,9 +293,10 @@ async function verifyAI(browser, modelRequests, replacement, proxy) {
             [...node.querySelectorAll('button,input')].map(element => [element.offsetWidth,element.offsetHeight]));
           if (key !== 'D') assert.ok(metrics.every(([width,height]) => width >= 44 && height >= 44), JSON.stringify(metrics));
           if (key === 'P') assert.ok(drawn.drawn[0] >= 330);
+          const shortLayout=shortLandscapes[key] ? await compactPreview(preview,frame,viewport) : undefined;
           const interaction = await moveReplay(frame,key !== 'D');
           await screenshot(preview,`CB-T16-${court}-${key}.png`);
-          rows.push({ viewport:key,court,prompt,expected:`${dimensions(court)}:15; 0.1 秒步进; d4 篮板`,drawn,metrics,interaction,hoop,result:'PASS' });
+          rows.push({ viewport:key,court,prompt,expected:`${dimensions(court)}:15; 0.1 秒步进; d4 篮板`,drawn,metrics,shortLayout,interaction,hoop,result:'PASS' });
         } finally { await check.close(); }
       }
       files.push({
@@ -271,8 +322,9 @@ async function verifyAI(browser, modelRequests, replacement, proxy) {
 
     const offlineRows = [];
     for (const sample of [...files,{ kind:'half', sample:'原版旧档', path:legacyHtml, play:oldPlay, legacy:true }]) {
-      for (const key of ['D','P','L']) {
-        const offline = await browser.newContext({ viewport:viewports[key], hasTouch:key !== 'D', isMobile:key !== 'D', offline:true });
+      const scenarios=sample.legacy ? { D:viewports.D,P:viewports.P,L:viewports.L } : previewViewports;
+      for (const [key,viewport] of Object.entries(scenarios)) {
+        const offline = await browser.newContext({ viewport, hasTouch:key !== 'D', isMobile:key !== 'D', offline:true });
         const portable = await offline.newPage();
         const failures = [];
         portable.on('pageerror',error => failures.push(error.message));
@@ -285,6 +337,7 @@ async function verifyAI(browser, modelRequests, replacement, proxy) {
           assert.deepEqual(await portable.locator('#frames button').allTextContents(),sample.play.frames.map((frame,i) => `${i+1} · ${frame.title}`));
           await roster(portable.locator('#court svg'));
           const drawn = await courtMeasure(portable.locator('#court svg'),sample.legacy);
+          const shortLayout=shortLandscapes[key] ? await compactPortable(portable) : undefined;
           if (sample.legacy) near(drawn.screen[0] / drawn.screen[1],824/498,.001,'Legacy HTML retains original drawing');
           else {
             assertCourt(drawn,sample.kind);
@@ -293,7 +346,7 @@ async function verifyAI(browser, modelRequests, replacement, proxy) {
           }
           const interaction = await moveReplay(portable,key !== 'D');
           assert.deepEqual(failures,[]);
-          offlineRows.push({viewport:key,court:sample.kind,sample:sample.sample,expected:sample.legacy ? 824/498 : dimensions(sample.kind)/15,drawn,interaction,result:'PASS'});
+          offlineRows.push({viewport:key,court:sample.kind,sample:sample.sample,expected:sample.legacy ? 824/498 : dimensions(sample.kind)/15,drawn,shortLayout,interaction,result:'PASS'});
         } finally { await offline.close(); }
       }
     }

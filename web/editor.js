@@ -15,6 +15,7 @@
   const shotKinds = new Set(['shot','pullup','rebound']);
   const basketField = (kind) => kind==='rebound'?'start':'end';
   const eventKinds = {interception:'抢断',block:'封盖'};
+  const draggableMarker = '[data-player],[data-inbound-anchor]';
   const samePoint = (a,b) => !!a && !!b && Math.hypot(a[0]-b[0],a[1]-b[1])<0.025;
   const sameData = (a,b) => JSON.stringify(a)===JSON.stringify(b);
   const limitPoint = (point, limit=104) => point.map((value)=>Math.max(100-limit,Math.min(limit,value)));
@@ -1066,6 +1067,7 @@
       root.innerHTML=`<div class="pl-editor"><header class="ed-header"><div><nav class="ed-breadcrumb" aria-label="面包屑"><button type="button" data-ed="back">我的战术</button>${icon('right')}<span>关键帧编辑</span></nav><h1 class="ed-title">${esc(play.title || '未命名战术')}</h1></div><div class="ed-header-actions">${draftStarted?`<span class="ed-save-state${saveStatus.includes('失败')?' error':''}" role="status">${esc(saveStatus)}</span>${button('重试保存草稿','retry-draft',{hidden:saveStatus!=='草稿保存失败'})}`:''}${button('预览','preview',{icon:'play',disabled:!draftStarted})}${button('保存','save',{primary:true,icon:'save',disabled:!draftStarted})}</div></header>${notice&&modal!=='branch'?`<div class="ed-notice" role="status"><span>${esc(notice)}</span>${iconButton('关闭提示','dismiss-notice','close')}</div>`:''}<div class="ed-grid">${roster()}${stage()}${inspector()}</div>${timeline()}${dialog()}</div>`;
       root.querySelector('.ed-strip').scrollLeft=frameScroll;
       root.querySelector('.ed-inspector-scroll').scrollTop=inspectorScroll;
+      root.querySelector('.ed-court').addEventListener('touchstart',reservePlayerDrag,{passive:false});
       const modalElement=root.querySelector('.ed-modal');
       if (modalElement) {
         const sameInput=focusName&&[...modalElement.querySelectorAll('[name]')].find((item)=>item.name===focusName);
@@ -1454,10 +1456,14 @@
         save();
       } else createBranch(String(values.get('branchName')||''));
     }
+    function reservePlayerDrag(event) {
+      // SVG hit targets can otherwise yield vertical drags to the surrounding scroll gesture.
+      if (activeTool==='move' && event.cancelable && event.target.closest(draggableMarker)) event.preventDefault();
+    }
     function pointerDown(event) {
       const court=event.target.closest('.ed-court');
       if (!court || event.button!==0 || modal || drag) return;
-      const marker=event.target.closest('[data-player],[data-inbound-anchor]');
+      const marker=event.target.closest(draggableMarker);
       const id=marker?.dataset.player || marker?.dataset.inboundAnchor;
       drag={id,origin:coordinates(current(),id),x:event.clientX,y:event.clientY,court,
         pointer:event.pointerId,moved:false,start:stagePoint(event)};
@@ -1483,7 +1489,10 @@
       if (!drag || drag.pointer!==event.pointerId) return;
       const previous=drag;
       drag=null;
-      if (event.type==='pointercancel') {render();return;}
+      if (event.type==='pointercancel') {
+        if (previous.moved) render();
+        return;
+      }
       const location=previous.moved?dragPosition(event,previous):stagePoint(event,true);
       if (previous.moved) {
         if (location) movePlayer(previous.id,location);

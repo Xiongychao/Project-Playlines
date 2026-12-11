@@ -45,9 +45,9 @@
 .ed-state-tag.ok{background:#e5eee3;color:#355739}.ed-state-tag.warn{background:#fff0da;color:#8a4e0f}
 .pl-editor .ed-icon-button{min-width:30px;min-height:30px;background:none;border:1px solid transparent;border-radius:5px;display:inline-grid;place-items:center;padding:4px}
 .ed-split{width:1px;height:20px;background:var(--ed-border);margin:0 2px}
-.ed-court{--ed-court-bg:#e9d6b1;background:var(--ed-court-bg);position:relative;overflow:hidden;touch-action:none;user-select:none}
+.ed-court{--ed-court-bg:#e9d6b1;background:var(--ed-court-bg);position:relative;overflow:hidden;touch-action:pan-y;user-select:none}
 .ed-court svg,.ed-frame-court svg{display:block;width:100%;height:auto}
-.ed-court :is([data-player],[data-inbound-anchor]){cursor:grab;touch-action:none}
+.ed-court :is([data-player],[data-inbound-anchor]){cursor:grab}
 .ed-court [data-inbound-anchor]{pointer-events:visiblePainted}
 .ed-court[data-tool]:not([data-tool="move"]) :is([data-player],[data-inbound-anchor]){cursor:pointer}
 .ed-court[data-tool="point"],.ed-court[data-tool="point"] :is([data-player],[data-inbound-anchor]){cursor:crosshair}

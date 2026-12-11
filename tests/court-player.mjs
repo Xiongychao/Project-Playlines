@@ -118,10 +118,12 @@ async function stage(page, court, size, presenting, assertRoster = true) {
   near(drawn.width, maxScale*viewBox[0], 2, 'maximum available proportional width');
   near(drawn.height, maxScale*viewBox[1], 2, 'maximum available proportional height');
   if (size.startsWith('P')) near(available.height, drawn.height, 2, 'portrait stage fits the actual SVG height');
-  if (size === 'L' && presenting) {
+  if (size === 'L') {
     assert.ok(controls.left >= available.right-1, 'short landscape control rail follows the court horizontally');
-    assert.ok(drawn.top >= -1 && drawn.bottom <= viewport[1]+1 && range.top >= -1 &&
-      targets.slice(1).every(({bottom})=>bottom <= viewport[1]+1), 'landscape court and main controls are on screen together');
+    if (presenting) {
+      assert.ok(drawn.top >= -1 && drawn.bottom <= viewport[1]+1 && range.top >= -1 &&
+        targets.slice(1).every(({bottom})=>bottom <= viewport[1]+1), 'landscape court and main controls are on screen together');
+    }
   } else {
     assert.ok(controls.top >= drawn.bottom-1, 'controls below the court');
   }
@@ -158,6 +160,79 @@ async function stageMatrix(browser) {
   assert.equal(measured.length,32);
   assert.ok(measured.every(({inbound,tokens})=>inbound===1&&tokens===10));
   return { expectation:'32 mode/viewport/court combinations: field ratio, equal-scale marks, full roster and inbound, maximal fit, mobile controls', measured };
+}
+
+async function phoneOrientation(browser) {
+  const measured = [];
+  for (const viewport of [{width:568,height:240},{width:620,height:250},{width:650,height:292},{width:750,height:292}]) {
+    const {context,page} = await session(browser,'L');
+    try {
+      await page.setViewportSize(viewport);
+      await saveCourtFixtures(page);
+      for (const id of ['court-f1-half-right','court-f1-full-left']) {
+        const {court} = courtFixture(id);
+        await player(page,id);
+        await part(page,'step-select').selectOption('0.1');
+        await seek(page,2.4);
+        await page.locator('.pl-stage').evaluate(node => node.scrollIntoView({ block:'start' }));
+        const ordinary = await stage(page,court,'L',false);
+        const visible = await page.evaluate(() => {
+          const rect = selector => document.querySelector(selector).getBoundingClientRect();
+          const elements = ['[data-ui="board"]','[data-ui="range"]','[data-command="back-step"]','[data-command="play"]','[data-command="next-step"]'];
+          return elements.every(selector => {
+            const box = rect(selector);
+            return box.top >= -1 && box.bottom <= visualViewport.height+1;
+          });
+        });
+        assert.ok(visible, 'one ordinary landscape viewport contains the court and all main controls');
+        await command(page,'next-step').tap();
+        near(await time(page),2.5,.002,'ordinary landscape touch');
+        if (viewport.width === 568) await capture(page,`phone-${court}-landscape-ordinary.png`);
+        const controls = page.locator('.pl-controls');
+        await command(page,'speed','1.5').tap();
+        if (viewport.width === 568) {
+          await controls.evaluate(node => { node.scrollTop = node.scrollHeight; });
+          assert.ok(await controls.evaluate(node => node.scrollTop > 0), 'advanced settings scrolled the landscape controls');
+        }
+        await presentation(page,true);
+        assert.equal(await controls.evaluate(node => node.scrollTop),0,'presentation reveals the primary controls');
+        assert.equal(await command(page,'speed','1.5').getAttribute('aria-pressed'),'true','presentation retains the selected speed');
+        const presented = await stage(page,court,'L',true);
+        await command(page,'next-step').tap();
+        near(await time(page),2.6,.002,'direct landscape presentation touch');
+        if (viewport.width === 568) await capture(page,`phone-${court}-landscape-present.png`);
+        await page.setViewportSize(viewports.P);
+        const upright = await stage(page,court,'P',true);
+        near(await time(page),2.6,.002,'same pause position after physical viewport shape changes');
+        if (viewport.width === 568) await capture(page,`phone-${court}-portrait-present.png`);
+        await presentation(page,true);
+        await command(page,'next-step').tap();
+        near(await time(page),2.7,.002,'portrait touch works after leaving presentation');
+        await page.setViewportSize(viewport);
+        measured.push({viewport,id,ordinary,presented,upright,time:await time(page)});
+      }
+    } finally {
+      await context.close();
+    }
+  }
+  const {context,page} = await session(browser,'Pmin');
+  try {
+    await saveCourtFixtures(page);
+    await player(page,'court-f1-half-left');
+    await part(page,'step-select').selectOption('0.1');
+    await seek(page,2.4);
+    await command(page,'next-step').tap();
+    near(await time(page),2.5,.002,'portrait-only ordinary touch');
+    await presentation(page,true);
+    const upright = await stage(page,'half','Pmin',true);
+    await command(page,'next-step').tap();
+    near(await time(page),2.6,.002,'portrait-only presentation touch');
+    await presentation(page,true);
+    measured.push({viewport:viewports.Pmin,id:'court-f1-half-left',upright,time:await time(page),portraitOnly:true});
+  } finally {
+    await context.close();
+  }
+  return { expectation:'small iPhone landscape cold entry, regular and presentation court beside touch controls, plus portrait without rotation', measured };
 }
 
 async function continuity(browser) {
@@ -736,7 +811,7 @@ async function bundledPngs(browser) {
 }
 
 const tests = {
-  'CB-T03': stageMatrix, 'CB-T04': continuity, 'CB-T09': basketRoutes,
+  'CB-T03': stageMatrix, 'CB-T04': continuity, 'phone-orientation': phoneOrientation, 'CB-T09': basketRoutes,
   'CB-T10': eventPhases, 'CB-T14': singlePngs, 'CB-T15': bundledPngs,
 };
 

@@ -122,6 +122,20 @@ Safari 使用 Xcode 27.2 的 iPhone 18 Pro 模拟器，实际旋转、触控进�
 - 首轮生成回归在窗口缩小后点击了部分露出的 iframe，点击停在外层。先将 iframe 完整滚入可视区，再用实际指针点击，0.1 秒步进与离线导出均通过。[初次生成日志][gen-initial] · [最终生成日志][gen-log]
 - Safari 模拟器中，半场演示从横屏回竖屏后，球场高度保持约 410.17 px，舞台内容高度却从 459.17 px 扩到 791.81 px。移除窄屏演示的弹性扩展后，「下一步」回到原来的 y≈611.31 px。
 
+## iPhone 横竖屏补测
+
+根据 iPhone 反馈，补测了直接在横屏打开普通回放的路径。原版在 Safari 750 × 292 CSS px 时把普通半场绘成约 724 × 790 CSS px，「下一步」位于 y≈1285。Chromium 568 × 320 CSS px 下，原版普通回放和演示的「下一步」分别位于 y≈975、792。
+
+短横屏的普通回放和演示均将球场与播放控件并排。普通回放滚到播放区后，完整球场、进度、播放和步进在同一屏内。竖屏继续把控件放在球场下方，可以从打开、播放到退出演示全程使用竖屏。补测包含直接横屏进入、横转竖、退出、0.1 秒触控步进，以及单独在 320 × 568 竖屏打开并操作。半场和全场场线分别保持 14∶15、28∶15。[Chromium 播放器逐组测量][phone-player]
+
+从横屏的附加设置进入演示时，控制区滚回顶部显示播放和步进，所选倍速保留。568 × 240 的半场普通回放实绘画布为 132 × 144 CSS px，演示为 111.83 × 122 CSS px。播放区无横向溢出，主按钮和进度条触区保留至少 44 CSS px。
+
+画板在 390 × 844 竖屏和 568 × 240 短横屏都可从空白处滑到工具区，再直接拖动球衣。两组都将防守 5 号保存到目标 [25,67]，误差小于 0.001 个旧百分点。AI iframe 与独立 HTML 也在短横屏将球场和主控并排，逐组测试半场和全场的触控、0.1 秒步进和离线打开。原竖屏预览可继续使用。AI 使用本地模型替身。[画板触控][phone-editor] · [AI 预览][phone-ai] · [离线 HTML][phone-offline]
+
+iPhone 18 Pro 模拟器的 Safari 27.2 完成三组原生验收。半右和全左均直接横屏加载，普通回放步进到 2.5 秒，横屏演示步进到 2.6 秒，转回竖屏继续步进到 2.7 秒并退出。单独竖屏打开半场也能触控步进和退出。横屏普通回放滚到球场后，完整场线和四个主控同屏。Safari 显示工具栏时的 750 × 292 视口仍可操作演示步进和退出。真实设备本次不可用。[Safari 实测][phone-safari] · [横屏截图][phone-safari-landscape] · [竖屏截图][phone-safari-portrait]
+
+本次本地分发构建为 `2ad27040a7d9105520`，隔离构建为 `59857cd2c7cc736749`。两种构建、A01–A51、生成测试、实战展现及球场增量均通过。对照 A48 及实战人工范围的 20 张重跑截图，全部与上一轮已目检截图一致。运行 `PLAYLINES_URL=http://127.0.0.1:4317/ node tests/court-player.mjs phone-orientation` 可复跑手机方向测试。[回归退出码][phone-exits] · [原生复跑命令][ios-runner]
+
 [geometry-test]: ../tests/court-geometry.test.mjs
 [host-test]: ../tests/court-host.mjs
 [history-test]: ../tests/court-history.mjs
@@ -177,3 +191,11 @@ Safari 使用 Xcode 27.2 的 iPhone 18 Pro 模拟器，实际旋转、触控进�
 [ios-runner]: ../tests/court-ios/README.md
 [ios-half-log]: ../test-results/court-v2/ios/half-right-accepted.log
 [ios-full-log]: ../test-results/court-v2/ios/full-left-accepted.log
+[phone-player]: ../test-results/phone-orientation/final/player/phone-orientation.json
+[phone-editor]: ../test-results/phone-orientation/final/court-editor.json
+[phone-ai]: ../test-results/phone-orientation/final/CB-T16.json
+[phone-offline]: ../test-results/phone-orientation/final/CB-T17.json
+[phone-safari]: ../test-results/phone-orientation/ios/landscape-summary.json
+[phone-safari-landscape]: ../test-results/phone-orientation/ios/landscape-presentation.png
+[phone-safari-portrait]: ../test-results/phone-orientation/ios/portrait-only.png
+[phone-exits]: ../test-results/phone-orientation/final/exit-status.log

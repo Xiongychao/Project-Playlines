@@ -36,6 +36,17 @@
     border-radius: 0;
   }
 }
+@media (max-width: 1050px) and (max-height: 460px) and (orientation: landscape) {
+  .creator-wrap { padding: 16px 0 28px; }
+  .creator-grid { grid-template-columns: minmax(0, 1fr); }
+  .creator-result iframe {
+    width: calc(100% + 2 * var(--card-padding));
+    height: calc(100dvh - 16px);
+    margin-inline: calc(-1 * var(--card-padding));
+    border-inline: 0;
+    border-radius: 0;
+  }
+}
 @media (max-width: 520px) {
   .top-actions .creator-button span { display: none; }
 }

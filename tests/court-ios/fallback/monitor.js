@@ -1,5 +1,6 @@
 (() => {
   let previous;
+  const loadedInLandscape = !matchMedia('(orientation: portrait)').matches;
   let rotatedWhilePlaying = false;
   let pauseAfterRotation = false;
   let pauseAfterResume = false;
@@ -27,6 +28,7 @@
     const command = name => '[data-command="' + name + '"]';
     const chosen = name => document.querySelector(command(name) + '[aria-pressed=true]')?.dataset.value;
     const pose = {
+      loadedInLandscape, scrollY, maxScrollX:document.documentElement.scrollWidth-innerWidth,
       case: new URLSearchParams(location.hash.split('?')[1]).get('id'),
       time: Number(slider.value),
       playing: document.querySelector(command('play'))?.textContent.includes('暂停'),
@@ -39,7 +41,7 @@
       step: document.querySelector('[data-ui="step-select"]')?.value,
       field: [projected(0,0),projected(field.width.baseVal.value,field.height.baseVal.value)],
       matrix: [screen.a,screen.b,screen.c,screen.d],
-      bounds: { court:box('[data-ui="board"] svg'), title:box('.pl-head h1'), slider:box('[data-ui="range"]'),
+      bounds: { court:box('[data-ui="board"] svg'), controls:box('.pl-controls'), title:box('.pl-head h1'), slider:box('[data-ui="range"]'),
         exit:box(command('present')), previous:box(command('back-step')), play:box(command('play')), next:box(command('next-step')) },
       event,
     };

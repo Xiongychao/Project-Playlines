@@ -57,13 +57,18 @@ final class DeviceUITests: XCTestCase {
     XCTAssertGreaterThan(next.frame.minY,court.frame.maxY)
   }
 
-  private func reveal(_ target: XCUIElement) {
+  private func reveal(_ target: XCUIElement, allowLandscapeScroll: Bool = false) {
     let height = safari.frame.height
-    for _ in 0..<5 {
+    let short = allowLandscapeScroll && height < 460
+    let upper = short ? 118 : height * 0.1
+    let lower = short ? height - 35 : height * 0.82
+    let top = short ? 0.37 : 0.29
+    let bottom = short ? 0.76 : 0.64
+    for _ in 0..<(short ? 12 : 5) {
       let y = target.frame.midY
-      if target.isHittable && y > height * 0.1 && y < height * 0.82 { return }
-      let start = safari.coordinate(withNormalizedOffset: CGVector(dx:0.53,dy:y > height * 0.82 ? 0.64 : 0.29))
-      let end = safari.coordinate(withNormalizedOffset: CGVector(dx:0.53,dy:y > height * 0.82 ? 0.29 : 0.64))
+      if target.isHittable && y > upper && y < lower { return }
+      let start = safari.coordinate(withNormalizedOffset: CGVector(dx:0.53,dy:y > lower ? bottom : top))
+      let end = safari.coordinate(withNormalizedOffset: CGVector(dx:0.53,dy:y > lower ? top : bottom))
       start.press(forDuration:0.04,thenDragTo:end)
     }
     XCTAssertTrue(target.isHittable,"Find \(target.label) within Safari's actual content")
@@ -168,6 +173,104 @@ final class DeviceUITests: XCTestCase {
     Thread.sleep(forTimeInterval:4.3)
     shot("trace returned portrait after scratch CSS")
   }
+
+  private func frameLandscapeCourt(_ court: XCUIElement) {
+    let height = safari.frame.height
+    // Scroll a compact court fully into view before stepping. The baseline's
+    // taller-than-visible court is recorded without trying to frame it.
+    for _ in 0..<3 {
+      let frame = court.frame
+      guard frame.height < height - 32, frame.maxY > height - 10, frame.minY > 72 else { return }
+      let start=safari.coordinate(withNormalizedOffset:CGVector(dx:0.52,dy:0.77))
+      let end=safari.coordinate(withNormalizedOffset:CGVector(dx:0.52,dy:0.54))
+      start.press(forDuration:0.05,thenDragTo:end)
+    }
+  }
+
+  private func runLandscapeEntry(_ testID: String) throws {
+    continueAfterFailure=false
+    safari.activate()
+    XCUIDevice.shared.orientation = .landscapeLeft
+    defer { XCUIDevice.shared.orientation = .portrait }
+    let web=safari.webViews.firstMatch
+    XCTAssertTrue(web.staticTexts["横屏就绪"].firstMatch.waitForExistence(timeout:10))
+    let open=web.links["打开验收战术"].firstMatch
+    XCTAssertTrue(open.isHittable)
+    open.tap()
+    let present=web.switches["演示模式"].firstMatch
+    let exit=web.switches["退出演示"].firstMatch
+    let next=web.buttons["下一步"].firstMatch
+    let slider=web.sliders["演示进度"].firstMatch
+    let court=web.images["篮球战术球场，进攻和防守各 1 至 5 号"].firstMatch
+    XCTAssertTrue(present.waitForExistence(timeout:12))
+    XCTAssertTrue(court.exists)
+    waitForTime("2.4",slider:slider)
+    shot(testID+" native landscape ordinary entry")
+    reveal(next, allowLandscapeScroll:true)
+    frameLandscapeCourt(court)
+    shot(testID+" native landscape ordinary controls")
+    next.tap()
+    waitForTime("2.5",slider:slider)
+    reveal(present, allowLandscapeScroll:true)
+    present.tap()
+    XCTAssertTrue(exit.waitForExistence(timeout:5))
+    waitForTime("2.5",slider:slider)
+    XCTAssertTrue(next.isHittable,"Landscape presentation Next reachable")
+    XCTAssertTrue(exit.isHittable,"Landscape presentation exit reachable")
+    XCTAssertGreaterThanOrEqual(next.frame.height,43.8)
+    XCTAssertGreaterThanOrEqual(exit.frame.height,43.8)
+    shot(testID+" native landscape presentation")
+    next.tap()
+    waitForTime("2.6",slider:slider)
+    exit.tap()
+    XCTAssertTrue(present.waitForExistence(timeout:5))
+
+    XCTAssertTrue(present.isHittable,"The normal landscape button stays reachable after exiting")
+    present.tap()
+    XCTAssertTrue(exit.waitForExistence(timeout:5))
+    XCUIDevice.shared.orientation = .portrait
+    waitForTime("2.6",slider:slider)
+    XCTAssertTrue(next.isHittable,"Portrait presentation Next reachable after rotation")
+    XCTAssertTrue(exit.isHittable,"Portrait presentation exit reachable after rotation")
+    shot(testID+" native portrait presentation")
+    next.tap()
+    waitForTime("2.7",slider:slider)
+    exit.tap()
+    XCTAssertTrue(present.waitForExistence(timeout:5))
+    waitForTime("2.7",slider:slider)
+    print("IPHONE \(testID) opened already in landscape; native ordinary/presentation steps 2.4/2.5/2.6, landscape exit and portrait rotation/step/exit at 2.7.")
+  }
+
+  func testPortraitOnly() throws {
+    continueAfterFailure = false
+    safari.activate()
+    XCUIDevice.shared.orientation = .portrait
+    let web = safari.webViews.firstMatch
+    let open = web.links["打开验收战术"].firstMatch
+    XCTAssertTrue(open.waitForExistence(timeout:10))
+    open.tap()
+    let present = web.switches["演示模式"].firstMatch
+    let exit = web.switches["退出演示"].firstMatch
+    let next = web.buttons["下一步"].firstMatch
+    let slider = web.sliders["演示进度"].firstMatch
+    XCTAssertTrue(present.waitForExistence(timeout:12))
+    waitForTime("2.4",slider:slider)
+    reveal(present)
+    present.tap()
+    XCTAssertTrue(exit.waitForExistence(timeout:5))
+    waitForTime("2.4",slider:slider)
+    for target in [exit,next,slider] { assertTarget(target,inside:safari.frame) }
+    next.tap()
+    waitForTime("2.5",slider:slider)
+    shot("half-right portrait only presentation")
+    exit.tap()
+    XCTAssertTrue(present.waitForExistence(timeout:5))
+    waitForTime("2.5",slider:slider)
+    print("IPHONE half-right opened and completed native step/exit in portrait only.")
+  }
+
+  func testLandscapeHalfRight() throws { try runLandscapeEntry("half-right") }
+  func testLandscapeFullLeft() throws { try runLandscapeEntry("full-left") }
 
   func testHalfRight() throws { try runScenario("half-right") }
   func testFullLeft() throws { try runScenario("full-left") }

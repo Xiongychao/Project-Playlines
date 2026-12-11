@@ -766,6 +766,8 @@
       state.present = present;
       viewRoot.classList.toggle('pl-present', present);
       placeSubHeader();
+      const controls = viewRoot.querySelector('.pl-controls');
+      if (controls) controls.scrollTop = 0;
       renderPresentControl();
       focusPresentControl();
     }
