@@ -19,7 +19,7 @@
 | 交付物 | 入口 |
 | --- | --- |
 | 评审源码 | [GitHub dev 分支](https://github.com/Xiongychao/Project-Playlines/tree/dev) |
-| 公开评审版 | [Playlines 站点](https://playlines-tactics.silverspice21.chatgpt.site)，可达性与真实模型的实测状态见测试报告 |
+| 公开评审版 | [Playlines 飞书妙搭站点](https://wflfzl4c8m.feishuapp.com/app/app_17krb27drq0/)，无需登录 |
 | 设计转实现与架构 | [项目架构](architecture.md) |
 | 验收记录 | [测试报告](testing.md) |
 | 公开上线与模型验收 | [部署手册](deployment.md) |

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
 import handler from '../api/generate.mjs';
+import { generationHttp } from '../lib/generation-http.mjs';
 import { generatePlan, normalizePlan } from '../lib/generation.mjs';
 import { mockModel, plan, upstreamResult } from './model-fixture.mjs';
 
@@ -39,6 +40,24 @@ test('handles missing key, incomplete response, refusal and model rate limit exp
       environment, fetcher: async () => upstream ? Response.json(upstream) : new Response('', { status: 429 })
     }), { status });
   }
+});
+
+test('accepts the configured HTTPS origin behind a proxy and ignores caller destination headers', async () => {
+  const additionalOrigin = 'https://workbench.example';
+  const options = {
+    address: 'proxy-origin-test', additionalOrigin,
+    environment: { PLAYLINES_AI_API_KEY: 'local-test-only' },
+    fetcher: async () => Response.json(upstreamResult()),
+  };
+  const request = (origin) => new Request('http://platform-internal/api/generate', {
+    method: 'POST', body: JSON.stringify({ prompt: '半场底线反切' }),
+    headers: { 'content-type': 'application/json', origin, 'x-forwarded-host': new URL(origin).host },
+  });
+  assert.equal((await generationHttp(request('https://unrelated.example'), options)).status, 403);
+  assert.equal((await generationHttp(request('http://workbench.example'), options)).status, 403);
+  const response = await generationHttp(request(additionalOrigin), options);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).source, 'ai');
 });
 
 test('HTTP handler sends fresh prompt only to server-side model and returns validated JSON', async (context) => {

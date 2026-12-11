@@ -2,7 +2,11 @@
 
 ## 公开评审版
 
-Playlines 已在 Sites 设置公开访问并完成发布。本机匿名网络请求返回 Cloudflare 403，当前尚未确认该网络能打开应用。站点的在线模型密钥仍待配置。可用另一条网络验收访问，也可走下文的 Vercel 部署路径。[Playlines 公开评审地址](https://playlines-tactics.silverspice21.chatgpt.site)
+飞书妙搭已完成公开发布，评审可免登录打开。应用 `app_17krb27drq0` 的部署包来自妙搭 `sprint/default` 提交 `00e9628`，平台发布编号为 `7717852650998533322`。包内 22 个应用文件与 GitHub `dev` 对应源码一致，平台入口负责子路径、静态资源和服务端接入。[Playlines 公开评审版](https://wflfzl4c8m.feishuapp.com/app/app_17krb27drq0/)
+
+线上配置只使用服务端环境变量 `PLAYLINES_AI_API_KEY`。更新时通过妙搭的线上环境变量功能设置，再从 `sprint/default` 发布并核对发布提交。代理会改写内部请求的主机，平台入口为此显式传入公开应用的 HTTPS 来源。两个应用层正文日志开关均关闭。
+
+Playlines 已在 Sites 设置公开访问，发布了 `dev` 的实现并配置服务端模型密钥。本机匿名网络请求返回 Cloudflare 403，线上访问和模型调用有待验证。Vercel 的手机号注册和 GitHub 登录均无法完成。[Sites 部署地址](https://playlines-tactics.silverspice21.chatgpt.site)
 
 Sites 使用 `node scripts/build-worker.mjs` 生成自包含的 `dist/server/index.js`，并从部署工作区的 `.openai/hosting.json` 读取项目 ID。绑定 `PLAYLINES_AI_API_KEY` 后，Worker 和 Node.js 使用同一个模型请求及结果校验模块。
 
@@ -26,6 +30,8 @@ Vercel 按仓库的 `vercel.json` 从 `dist/` 提供工作台，并从 `api/gene
 | 真交互 | 切换关键帧并按 0.1 秒步进，观察站位和球权。下载 HTML，在断网浏览器中打开，重复一次操作。 |
 | 恢复 | 在同一个无痕会话中刷新或关闭页面再重开，验证需求与结果恢复。再在画板修改战术，分别验证草稿与正式输出。 |
 | 离线示例 | 打开「查看离线示例」，核对预览和下载文件里的示例标记。 |
+
+公开工作台可通过 `PLAYLINES_URL` 指定带尾斜杠的应用地址，执行 `node tests/prd.mjs A01 A06 A09 A37 A42 A46 A51` 复查浏览器用例。
 
 ## 运行维护
 

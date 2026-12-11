@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import { generationHttp } from '../lib/generation-http.mjs';
 
-export default async function handler(incoming, outgoing) {
+export default async function handler(incoming, outgoing, { additionalOrigin } = {}) {
   const headers = new Headers();
   for (const name of ['content-type', 'content-length', 'origin']) {
     const value = incoming.headers[name];
@@ -17,7 +17,7 @@ export default async function handler(incoming, outgoing) {
   }
   const forwarded = process.env.VERCEL && String(incoming.headers['x-vercel-forwarded-for'] || '').split(',')[0];
   const address = forwarded || incoming.socket?.remoteAddress || 'local';
-  const response = await generationHttp(new Request(url, options), { environment: process.env, address });
+  const response = await generationHttp(new Request(url, options), { environment: process.env, address, additionalOrigin });
   outgoing.writeHead(response.status, Object.fromEntries(response.headers));
   outgoing.end(await response.text());
 }

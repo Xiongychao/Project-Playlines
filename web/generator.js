@@ -130,7 +130,7 @@
       example.disabled = true;
       report('在线模型正在编排十人的站位和关键帧…');
       try {
-        const response = await fetch('/api/generate', {
+        const response = await fetch('./api/generate', {
           method: 'POST', headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ prompt }), signal: request.signal
         });

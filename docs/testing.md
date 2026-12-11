@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 构建和语法 | `node scripts/build.mjs` 和 `node --check` | 通过。生成工作台、离线缓存清单和带脚本哈希的独立回放模板。 |
 | PRD v4.0 | `node tests/prd.mjs` | 51 项执行完毕。自动断言全部通过，A48 增加逐帧人工检查。 |
-| 生成服务 | `node --test tests/generation.test.mjs` | 4 项通过。覆盖十人身份、动作端点、球权、异常输入、限流、无密钥、拒绝及上游错误。 |
+| 生成服务 | `node --test tests/generation.test.mjs` | 5 项通过。覆盖十人身份、动作端点、球权、异常输入、限流、无密钥、拒绝、上游错误和代理来源校验。 |
 | AI 交互流程 | `node tests/generation-ui.mjs` | 通过。Chrome 使用新输入，经本机服务端调用测试模型，再完成沙盒内步进、HTML 下载、画板接入和离线重开。 |
 | 真实模型验收 | 本机工作台，独立 Chrome 会话 | 通过。DeepSeek `deepseek-flash` 返回 HTTP 200。用一条新需求生成四帧全场左向快攻，核对 1 号传给 3 号、3 号出手、十人站位、0.1 秒步进和刷新恢复。 |
 | Worker 构建试跑 | `node scripts/build-worker.mjs` 后调用生成的请求处理器 | 通过。首页和回放模板可读取，未配置模型返回 503，源文件路径返回 404。 |
@@ -83,4 +83,12 @@ A48 的三个画面可在教学库的「挡拆顺下」前 3 帧复核。开场�
 
 ## 公开环境验收
 
-Sites 平台返回发布成功，并将访问范围设为公开。本机匿名访问请求返回 Cloudflare 403，线上浏览器用例停在访问入口。真实模型已在本机独立验收，公开地址仍需在可达网络核对访问和生成。[Playlines 公开评审地址](https://playlines-tactics.silverspice21.chatgpt.site)
+独立 Chrome 会话匿名访问 GitHub `dev` 返回 HTTP 200，确认源码树及 README 可见。对 `dev` 和 `master` 的已提交文件核对了实际模型密钥及常见凭据特征，均未检出。[GitHub dev](https://github.com/Xiongychao/Project-Playlines/tree/dev)
+
+Sites 平台返回发布成功，访问范围设为公开，环境中已配置服务端模型密钥。本机匿名访问请求返回 Cloudflare 403，线上浏览器用例停在访问入口。真实模型已在本机独立验收，公开环境还需验证匿名访问和生成。[Sites 部署地址](https://playlines-tactics.silverspice21.chatgpt.site)
+
+飞书妙搭的本地托管构建通过服务端类型检查和启动测试。Chrome 验证了根路径与子路径的工作台入口、沙盒预览、0.1 秒步进、离线恢复，以及错误来源和无模型配置的 API 响应。生产包也使用测试模型通过了生成请求，核对发往 `/responses` 的模型为 `deepseek-flash`，结果包含十人、正确球权和刷新恢复。
+
+第一版妙搭部署在无痕 Chrome 可访问，A01、A06、A09、A37、A42、A46、A51 共 7 项浏览器回归全部通过。首次访问在线生成接口时，托管代理改写了请求主机并触发同源校验。修复配置了该应用的正式 HTTPS 来源，并通过模型替身验证了反向代理场景。陌生来源、仿造域名及 HTTP 降级均返回 403。
+
+发布 `7717852650998533322` 的生产环境在独立无痕 Chrome 返回 HTTP 200。输入一条半场右侧底线反切的新需求后，`deepseek-flash` 生成四帧，依次为开场、2 号反跑、1 号传给 2 号和 2 号上篮。每帧十人，页内可按 0.1 秒步进。刷新恢复原始需求与结果，下载的 HTML 在断网时仍可独立步进。另发起一条非应用来源的测试请求，生产接口返回 HTTP 403。[Playlines 公开评审版](https://wflfzl4c8m.feishuapp.com/app/app_17krb27drq0/)

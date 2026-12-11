@@ -1243,6 +1243,7 @@ try {
   for (const item of selected) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 970 }, acceptDownloads: true });
     context.setDefaultTimeout(2500);
+    context.setDefaultNavigationTimeout(20_000);
     try {
       if (item.records) await seed(context, typeof item.records === 'function' ? item.records() : undefined);
       const page = await context.newPage();
