@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f4ef">
+  <meta name="description" content="Playlines 篮球战术板。生成、编排并逐帧讲解五对五战术。">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' __SCRIPT_HASH__; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' about: blob:; worker-src 'self'; base-uri 'none'; form-action 'self'">
+  <title>Playlines · 篮球战术板</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="stylesheet" href="./base.css">
+  <link rel="stylesheet" href="./court.css">
+  <link rel="stylesheet" href="./editor.css">
+  <link rel="stylesheet" href="./player.css">
+  <link rel="stylesheet" href="./generator.css">
+  <script defer src="./app.js"></script>
+  <script defer src="./court.js"></script>
+  <script defer src="./match.js"></script>
+  <script defer src="./editor.js"></script>
+  <script defer src="./player.js"></script>
+  <script defer src="./generator.js"></script>
+  <script defer src="./start.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <header id="masthead"></header>
+  <main id="main" tabindex="-1"></main>
+  <div id="overlay"></div>
+  <div id="toast" class="toast-layer" role="status" aria-live="polite"></div>
+  <noscript>篮球战术板需要浏览器启用 JavaScript。</noscript>
+</body>
+</html>

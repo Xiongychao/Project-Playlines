@@ -1,0 +1,12 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+.vercel/
+test-results/
+playwright-report/
+playlines-prototype/
+/Playlines Web UI Prototype.html
+/Playlines 篮球战术板产品需求规格 v4.0.html

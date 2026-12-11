@@ -1,0 +1,574 @@
+(() => {
+  const PL = window.PL = {};
+  const root = document.getElementById('main');
+  const masthead = document.getElementById('masthead');
+  const overlay = document.getElementById('overlay');
+  const clone = x => x == null ? x : JSON.parse(JSON.stringify(x));
+  const storageKey = 'playlines-v1';
+  const listPrefs = {
+    personal: { q: '', category: '', tag: '', status: '', scroll: 0 },
+    teaching: { q: '', category: '', tag: '', source: '', side: 'offense', scroll: 0 }
+  };
+  const appliedTeachingRoutes = new Set();
+  const categories = ['挡拆', '半场进攻', '个人攻防', '边线球与底线球', '人盯人防守', '区域防守', '其他'];
+  const icons = {
+    plus: '<path d="M12 5v14M5 12h14"/>', search: '<circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/>',
+    grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1"/><rect x="13.5" y="3.5" width="7" height="7" rx="1"/><rect x="3.5" y="13.5" width="7" height="7" rx="1"/><rect x="13.5" y="13.5" width="7" height="7" rx="1"/>',
+    layers: '<path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/>',
+    book: '<path d="M12 6c-2.5-2-5.5-2-9-1v14c3.5-1 6.5-1 9 1 2.5-2 5.5-2 9-1V5c-3.5-1-6.5-1-9 1zm0 0v14"/>',
+    chevron: '<path d="m9 6 6 6-6 6"/>', 'chevron-right': '<path d="m9 6 6 6-6 6"/>',
+    'chevron-left': '<path d="m15 6-6 6 6 6"/>', 'chevron-down': '<path d="m6 9 6 6 6-6"/>',
+    arrow: '<path d="M4 12h15m-6-6 6 6-6 6"/>', 'arrow-right': '<path d="M4 12h15m-6-6 6 6-6 6"/>',
+    'arrow-left': '<path d="M20 12H5m6 6-6-6 6-6"/>', back: '<path d="M20 12H5m6 6-6-6 6-6"/>',
+    more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+    play: '<path d="m8 5 12 7-12 7z" fill="currentColor" stroke="none"/>', pause: '<path d="M9 5v14M15 5v14" stroke-width="3"/>',
+    previous: '<path d="M5 5v14m14-14L8 12l11 7z"/>', next: '<path d="M19 5v14M5 5l11 7-11 7z"/>',
+    skipBack: '<path d="M5 5v14m14-14L8 12l11 7z"/>', skipForward: '<path d="M19 5v14M5 5l11 7-11 7z"/>',
+    replay: '<path d="M4 11a8 8 0 1 1 1 6M4 4v7h7"/>', reset: '<path d="M4 11a8 8 0 1 1 1 6M4 4v7h7"/>',
+    close: '<path d="m6 6 12 12M18 6 6 18"/>', x: '<path d="m6 6 12 12M18 6 6 18"/>',
+    check: '<path d="m5 12 4 4L19 6"/>', circle: '<circle cx="12" cy="12" r="8"/>',
+    pencil: '<path d="m5 16-1 4 4-1L20 7l-3-3zM14 7l3 3"/>', edit: '<path d="m5 16-1 4 4-1L20 7l-3-3zM14 7l3 3"/>',
+    copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+    trash: '<path d="M4 7h16m-14 0 1 13h10l1-13M9 7V4h6v3m-5 4v5m4-5v5"/>',
+    filter: '<path d="M4 7h16M7 12h10m-7 5h4"/>', clock: '<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/>',
+    tag: '<path d="M4 4h8l8 8-8 8-8-8z"/><circle cx="8.5" cy="8.5" r="1"/>',
+    folder: '<path d="M3 7h7l2 2h9v10H3z"/>', list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
+    image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="1.5"/><path d="m4 17 5-4 4 3 4-5 4 5"/>',
+    text: '<path d="M5 5h14M5 10h14M5 15h14M5 20h8"/>',
+    maximize: '<path d="M8 4H4v4m12-4h4v4m0 8v4h-4m-8 0H4v-4"/>',
+    minimize: '<path d="M4 8h4V4m12 4h-4V4m0 16v-4h4M8 20v-4H4"/>',
+    download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
+    eye: '<path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2"/>',
+    note: '<path d="M5 4h14v12l-4 4H5zm10 16v-4h4M8 8h8m-8 4h7"/>',
+    info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5m0-8h.01"/>',
+    help: '<circle cx="12" cy="12" r="8.5"/><path d="M10 9a2 2 0 1 1 3 1.7l-1 1.3m0 3h.01"/>',
+    alert: '<path d="M12 3 2.8 20h18.4zM12 9v4m0 3h.01"/>',
+    court: '<rect x="3" y="5" width="18" height="14" rx="1"/><path d="M12 5v14M3 9h4v6H3m18-6h-4v6h4"/><circle cx="12" cy="12" r="2.5"/>',
+    ball: '<circle cx="12" cy="12" r="8.5"/><path d="m6 6 12 12M6 18 18 6M4 11c4 0 7-3 7-7m2 16c0-4 3-7 7-7"/>',
+    branch: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="6" r="2"/><path d="M6 7v10m12-9c-1 4-4 6-12 6"/>',
+    save: '<path d="M4 4h14l2 2v14H4zm4 0v7h8V4m-8 16v-5h8v5"/>',
+    undo: '<path d="m9 5-5 5 5 5m-5-5h10a5 5 0 0 1 0 10"/>',
+    redo: '<path d="m15 5 5 5-5 5m5-5H10a5 5 0 0 0 0 10"/>',
+    move: '<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3m12-6 3 3-3 3"/>',
+    cursor: '<path d="m4 3 14 10-7 1-3 7z"/>', route: '<path d="M4 18c3 0 4-1 4-4V9c0-3 2-4 5-4h6m-4-3 4 3-4 3"/>',
+    screen: '<path d="m7 5 10 14M4 7l6-4m4 18 6-4"/>',
+    target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1"/>',
+    menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+    square: '<rect x="5" y="5" width="14" height="14" rx="2"/>',
+    film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16m10-16v16M3 9h4m-4 6h4m10-6h4m-4 6h4"/>',
+    external: '<path d="M13 4h7v7m0-7-9 9m7 0v6H5V6h6"/>',
+    refresh: '<path d="M5 12a7 7 0 1 1 2 5m-2-9v4h4"/>',
+    sparkles: '<path d="M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/>'
+  };
+
+  PL.icon = (name, size = 18) => `<svg class="ui-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.circle}</svg>`;
+  PL.escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  PL.categories = categories;
+  PL.clone = clone;
+  PL.newId = () => `play-${globalThis.crypto?.randomUUID?.() || Date.now().toString(36)+Math.random().toString(36).slice(2,8)}`;
+  const e = PL.escape;
+  const i = PL.icon;
+
+  let cachedRecords;
+  function loadRecords() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey));
+      if (Array.isArray(saved)) return cachedRecords = saved;
+      cachedRecords = [];
+    } catch {}
+    return cachedRecords || [];
+  }
+
+  function putRecords(records) {
+    localStorage.setItem(storageKey, JSON.stringify(records));
+    cachedRecords = records;
+  }
+
+  function writePlay(play, formal) {
+    const records = clone(loadRecords());
+    let row = records.find(record => record.id === play.id);
+    if (!row) {
+      row = {id: play.id, formal: null, draft: null};
+      records.push(row);
+    }
+    row.date = Date.now();
+    row.draft = formal ? null : clone(play);
+    if (formal) row.formal = clone(play);
+    putRecords(records);
+  }
+
+  PL.getDraft = id => {
+    const row = loadRecords().find(r => r.id === id);
+    return clone(row?.draft || row?.formal);
+  };
+  PL.hasDraft = id => loadRecords().some(record => record.id === id && !!record.draft);
+  PL.getPlay = id => clone((PL.teaching || []).find(p => p.id === id) ||
+    (PL.actionLab?.id === id ? PL.actionLab : null) ||
+    loadRecords().find(r => r.id === id)?.formal);
+  PL.saveDraft = play => writePlay(play, false);
+  PL.saveFormal = play => writePlay(play, true);
+
+  let preview;
+  let editorResume;
+  PL.preview = (play, opts = {}) => {
+    preview = clone(play);
+    editorResume = { resumePlay: clone(play), editorState: opts.editorState };
+    PL.go('player', {id:play.id, preview:'1', frameIndex:opts.frameIndex, scenario:opts.scenario});
+  };
+  PL.getPreview = () => clone(preview);
+  PL.returnEditor = () => {
+    if (!preview) return PL.go('personal');
+    const id = preview.id;
+    const original = history.state?.plFrom || lastRoute?.plFrom;
+    const parent = original?.view === 'editor' ? original : {view:'editor'};
+    resumeOnRender = true;
+    if (original?.view === 'editor' && original.id === id) history.back();
+    else PL.go('editor', {...parent, id});
+  };
+  PL.copyLesson = (play, scenario) => {
+    const selected = play.scenarios?.find(s => s.id === scenario);
+    const frames = clone(selected?.frames || play.frames).map(({ motionActions = [], actions = [], ...frame }) => {
+      const shown = new Set(actions.map(action => `${action.kind}:${action.player}`));
+      return { ...frame, actions: [...actions, ...motionActions.filter(action => !shown.has(`${action.kind}:${action.player}`))] };
+    });
+    const draft = {
+      ...clone(play), id: PL.newId(), title: `${play.title}（副本）`, side: 'personal',
+      source: undefined, related: undefined, scenarios: undefined, referenceUrl: undefined, frames
+    };
+    try {
+      PL.saveDraft(draft);
+      PL.toast('已复制到我的战术');
+      PL.go('editor', {id:draft.id});
+    } catch {
+      PL.toast('无法写入浏览器存储，复制未完成');
+    }
+  };
+
+  function copyTeamExample() {
+    const example = PL.samples?.find(play => play.id === 'team-pnr');
+    if (!example) return;
+    try {
+      const id = PL.newId();
+      PL.saveFormal({ ...clone(example), id, title: '示例 · 本队挡拆应对' });
+      PL.toast('示例已添加到我的战术');
+      PL.go('player', { id });
+    } catch {
+      PL.toast('无法写入浏览器存储，示例未添加');
+    }
+  }
+
+  PL.href = (view, params = {}) => {
+    const query = new URLSearchParams(Object.entries(params).filter(([key,value]) =>
+      key !== 'view' && value !== undefined && value !== null && value !== ''
+    ));
+    return '#'+view+(query.size?'?'+query:'');
+  };
+
+  const validViews = new Set(['personal','teaching','player','editor','legend','generate']);
+  let lastRoute;
+  let cleanup;
+  let resumeOnRender = false;
+  let activeModal;
+  let renderedHash;
+  function readRoute() {
+    const [name, ...query] = location.hash.slice(1).split('?');
+    const params = Object.fromEntries(new URLSearchParams(query.join('?')));
+    delete params.state;
+    delete params.fixture;
+    return {...params, view:validViews.has(name)?name:'personal'};
+  }
+
+  function rememberPosition() {
+    if (lastRoute && listPrefs[lastRoute.view]) listPrefs[lastRoute.view].scroll = window.scrollY;
+  }
+
+  PL.go = (view, params = {}) => {
+    rememberPosition();
+    const next = PL.href(view, params);
+    if (next !== location.hash) {
+      const prev = lastRoute ? {...lastRoute} : null;
+      if (prev) delete prev.plFrom;
+      history.pushState({playlines:true,plFrom:prev}, '', next);
+    }
+    render();
+  };
+  PL.back = (fallback='personal', params={}) => {
+    if (history.state?.plFrom) history.back();
+    else PL.go(fallback, params);
+  };
+
+  PL.modal = ({title,body,actions='',className=''}) => {
+    PL.closeModal();
+    const previous = document.activeElement;
+    const dialog = document.createElement('dialog');
+    dialog.className = 'ui-dialog '+className;
+    dialog.innerHTML = `<div class="dialog-head"><h2 id="modal-title">${e(title)}</h2><button class="icon-btn" type="button" data-close-dialog aria-label="关闭">${i('close')}</button></div>
+      <div class="dialog-body">${body}</div>${actions?`<div class="dialog-actions">${actions}</div>`:''}`;
+    dialog.setAttribute('aria-labelledby','modal-title');
+    overlay.append(dialog);
+    activeModal = dialog;
+    dialog.addEventListener('close', () => {
+      if (activeModal === dialog) activeModal = null;
+      dialog.remove();
+      if (previous?.isConnected) previous.focus({preventScroll:true});
+    });
+    dialog.addEventListener('click', event => {
+      if (event.target === dialog || event.target.closest('[data-close-dialog]')) dialog.close();
+    });
+    dialog.showModal();
+    return dialog;
+  };
+
+  PL.closeModal = () => activeModal?.close();
+  let toastTimeout;
+  PL.toast = message => {
+    const surface = document.getElementById('toast');
+    surface.innerHTML = `<span>${i('check',16)} ${e(message)}</span>`;
+    clearTimeout(toastTimeout);
+    toastTimeout = setTimeout(() => {surface.innerHTML='';}, 3200);
+  };
+
+  const logo = `<span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M6 12.5h11.5a4.4 4.4 0 0 1 0 8.8H13M13 26.5V12.5M19 7h7v7" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/><path d="m19 14 7-7" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/></svg></span>`;
+  function header(route) {
+    const player = route.view === 'player' && (route.preview ? preview : PL.getPlay(route.id));
+    const active = route.view === 'teaching' || route.view === 'legend' || (player?.side && player.side !== 'personal') ? 'teaching' :
+      route.view === 'generate' ? 'generate' : 'personal';
+    masthead.innerHTML = `<div class="topbar"><div class="topbar-inner">
+      <a class="brand" href="#personal" data-route="personal" aria-label="Playlines 我的战术">${logo}<span>Playlines<span class="brand-period">.</span></span></a>
+      <nav class="main-nav" aria-label="工作区">
+        <a class="${active==='personal'?'active':''}" href="#personal" data-route="personal"${active==='personal'?' aria-current="page"':''}>我的战术</a>
+        <a class="${active==='teaching'?'active':''}" href="#teaching" data-route="teaching"${active==='teaching'?' aria-current="page"':''}>教学库</a>
+      </nav>
+      <div class="top-actions">
+        <a class="btn creator-button ${active==='generate'?'is-active':''}" data-route="generate" href="#generate" aria-label="AI 生成" title="AI 生成">${i('sparkles',16)}<span>AI 生成</span></a>
+        <a class="btn primary top-new" data-route="editor" href="#editor?id=new" title="新建战术">${i('plus',17)}<span>新建战术</span></a>
+      </div>
+    </div></div>`;
+  }
+
+  function render() {
+    cleanup?.();
+    cleanup = null;
+    PL.closeModal();
+    const route = readRoute();
+    if (route.view === 'editor' && (!route.id || route.id === 'new')) {
+      route.id = PL.newId();
+      history.replaceState(history.state, '', PL.href('editor',route));
+    }
+    route.plFrom = history.state?.plFrom;
+    if (route.view === 'editor' && (resumeOnRender || (lastRoute?.preview === '1' && route.id === preview?.id))) {
+      Object.assign(route, editorResume);
+      resumeOnRender = false;
+    }
+    lastRoute = route;
+    header(route);
+    root.className = `app-main view-${route.view}`;
+    root.innerHTML = '';
+    switch(route.view) {
+      case 'personal':
+      case 'teaching': renderLibrary(root, route); break;
+      case 'generate': cleanup = PL.renderGenerator?.(root); break;
+      case 'legend': cleanup = PL.renderLegend?.(root,route); break;
+      case 'editor': cleanup = PL.renderEditor?.(root,route); break;
+      case 'player': cleanup = PL.renderPlayer?.(root,route); break;
+    }
+    if (!root.innerHTML.trim()) {
+      root.innerHTML = '<section class="not-found"><h1>未找到此战术</h1><a href="#personal" data-route="personal" class="btn primary">返回我的战术</a></section>';
+    }
+    if (typeof cleanup !== 'function') cleanup = null;
+    const prefs = listPrefs[route.view];
+    window.scrollTo(0, prefs && !route.state ? prefs.scroll : 0);
+    renderedHash = location.hash;
+  }
+
+  function labelOption(value, text, current) {
+    return `<option value="${e(value)}"${value===current?' selected':''}>${e(text)}</option>`;
+  }
+  function filterSelect(name, label, values, value) {
+    return `<label class="filter-field"><span class="sr-only">${e(label)}</span><select data-field="${name}">
+      ${labelOption('',label,value)}${values.map(x=>labelOption(x,x,value)).join('')}</select>${i('chevron-down',14)}</label>`;
+  }
+  const statusFor = record => record.formal ? (record.draft ? '有更新草稿' : '已保存') : '草稿';
+
+  function cardCourt(play, teaching) {
+    const frames = play.frames?.length ? play.frames : play.scenarios?.[0]?.frames || [];
+    const frame = teaching ? frames[play.thumbnailFrame] || frames[1] || frames[0] :
+      frames.find(f=>f.actions?.some(a=>a.kind==='screen')) || frames[1] || frames[0];
+    return frame ? PL.court(frame,{court:play.court,direction:play.direction,filter:play.side==='personal'?'all':play.side}) : '';
+  }
+  const dateText = time => time ? new Intl.DateTimeFormat('zh-CN',{month:'long',day:'numeric',timeZone:'Asia/Shanghai'}).format(time) : '刚刚';
+  function card(play, record, teaching) {
+    const status = record ? statusFor(record) : '';
+    const destination = teaching || record.formal ? 'player' : 'editor';
+    const href = PL.href(destination,{id:play.id});
+    const tags = (play.tags || []).slice(0,2);
+    const frameCount = (play.frames?.length || play.scenarios?.[0]?.frames?.length) || 0;
+    const description = play.description || (status==='草稿' ? '继续布置站位和关键帧。' : '');
+    return `<article class="tactic-card">
+      <a href="${href}" data-route="${destination}" class="card-open" aria-label="${e(play.title)}，${teaching?'查看演示':status==='草稿'?'继续编辑':'打开回放'}">
+        <div class="card-court">${cardCourt(play,teaching)}</div>
+        <div class="card-content">
+        <div class="card-labels"><span class="card-category">${e((teaching ? play.family : null) || play.category || (play.court==='full'?'全场':'半场'))}</span>
+          ${teaching?`<span class="source-label">${e(play.source || '基础示范')}</span>`:`<span class="status-chip ${status==='已保存'?'saved':status==='草稿'?'draft':'updated'}"><span></span>${status}</span>`}</div>
+          <h3>${e(play.title || '未命名战术')}</h3>
+          ${description?`<p class="card-desc">${e(description)}</p>`:''}
+          ${tags.length?`<div class="card-tags">${tags.map(tag=>`<span>${e(tag)}</span>`).join('')}</div>`:''}
+        </div>
+        <div class="card-foot"><span>${i('court',15)} ${play.court==='full'?'全场':'半场'} <span class="middle-dot">·</span> ${frameCount} 帧</span>
+          ${teaching?`<span class="card-link">查看演示 ${i('chevron-right',14)}</span>`:`<span class="card-date">${dateText(record.date)}编辑</span>`}</div>
+      </a>
+      ${record?`<button type="button" class="icon-btn card-menu" data-menu="${e(play.id)}" title="管理战术" aria-label="管理 ${e(play.title)}" aria-expanded="false">${i('more')}</button>`:''}
+    </article>`;
+  }
+
+  function hero(heading,subheading,button,teaching) {
+    const example = (PL.teaching || []).find(play => play.id=== (teaching?'defense':'roll'));
+    const frames = example?.scenarios?.[0]?.frames || example?.frames || [];
+    const frame = frames[2] || frames[1] || frames[0];
+    return `<section class="library-hero ${teaching?'hero-teaching':''}">
+      <div class="hero-copy"><h1>${heading}</h1><p>${subheading}</p>${button}</div>
+      <div class="hero-art" aria-hidden="true">${frame?PL.court(frame,{court:'half',theme:'dark',filter:teaching?'defense':'offense',showBall:false}):''}</div>
+    </section>`;
+  }
+
+  function renderLibrary(container, route) {
+    const teaching = route.view === 'teaching';
+    const prefs = listPrefs[route.view];
+    if (teaching) {
+      const entryKey = history.state?.plTeachingKey || PL.newId();
+      if (!appliedTeachingRoutes.has(entryKey)) {
+        if (['offense','defense'].includes(route.side)) prefs.side = route.side;
+        appliedTeachingRoutes.add(entryKey);
+        history.replaceState({...history.state,plTeachingKey:entryKey},'');
+      }
+    }
+    if (route.saved) {
+      Object.assign(prefs,{q:'',category:'',tag:'',status:'',scroll:0});
+      delete route.saved;
+      history.replaceState(history.state,'',PL.href('personal'));
+    }
+    const records = loadRecords().slice().sort((a,b)=>(b.date||0)-(a.date||0));
+    const entries = teaching ? (PL.teaching || []).map(play=>({play,record:null})) :
+      records.map(record=>({play:record.formal || record.draft,record})).filter(x=>x.play);
+    const valuesCategory = [...new Set([...entries.map(({play})=>play.category).filter(Boolean),...(!teaching?categories:[])])];
+    const valuesTag = [...new Set(entries.flatMap(({play})=>play.tags || []))];
+    const local = prefs;
+    let popover;
+    const heading = teaching?'教学库':'我的战术';
+    const welcome = teaching?'从进攻与防守两个视角，拆解同一个回合。':'布置十人、编排跑位，保存每一次战术推演。';
+    const callToAction = teaching
+      ? '<a class="btn hero-btn" data-route="player" href="#player?id=roll">播放挡拆顺下 '+i('play',16)+'</a>'
+      : '<a class="btn hero-btn" data-route="editor" href="#editor?id=new">'+i('plus',17)+' 开始画战术</a>';
+    container.innerHTML = `<div class="library-wrap">
+      ${hero(heading,welcome,callToAction,teaching)}
+      <section class="library-body" aria-label="${heading}列表">
+        <div class="library-heading"><h2>${teaching?'教学示范':'战术列表'}</h2>
+        <div class="library-links"><a class="inline-link" href="${teaching?'#legend':'#teaching'}" data-route="${teaching?'legend':'teaching'}">${i(teaching?'layers':'book',16)} ${teaching?'动作图例':'浏览教学库'} ${i('chevron-right',14)}</a>
+        ${teaching?'<a class="inline-link" href="#player?id=action-lab" data-route="player">动作图形练习</a>':''}</div></div>
+        <div id="library-controls"></div>
+        <div class="list-meta" id="list-meta"></div>
+        <div id="library-results"></div>
+      </section></div>`;
+    const controls = container.querySelector('#library-controls');
+    const meta = container.querySelector('#list-meta');
+    const results = container.querySelector('#library-results');
+
+    function renderControls() {
+      const tabs = teaching ? [['offense','进攻教学'],['defense','防守教学']] : [['','全部战术'],['draft','草稿'],['saved','已保存']];
+      const name = teaching?'side':'status';
+      const candidates = teaching? entries.filter(({play})=>play.side===local.side) : entries;
+      const sideCats = teaching ? [...new Set(candidates.map(({play})=>play.family || play.category).filter(Boolean))] : valuesCategory;
+      const sideTags = teaching ? [...new Set(candidates.flatMap(({play})=>play.tags||[]))] : valuesTag;
+      controls.innerHTML = `<div class="library-tabs" role="group" aria-label="${teaching?'教学侧重点':'战术状态'}">
+        ${tabs.map(([val,label])=>`<button type="button" class="${local[name]===val?'selected':''}" data-tab="${val}" aria-pressed="${local[name]===val}">${label}</button>`).join('')}</div>
+        <div class="filterbar">
+          <label class="search-field">${i('search',18)}<span class="sr-only">搜索</span>
+          <input type="search" data-field="q" value="${e(local.q)}" placeholder="${teaching?'搜索战术、动作或球队':'搜索我的战术'}" autocomplete="off"></label>
+          ${filterSelect('category',teaching?'全部战术家族':'全部分类',sideCats,local.category)}
+          ${teaching?filterSelect('source','全部来源',['基础示范','NBA 案例'],local.source):''}
+          ${filterSelect('tag','全部标签',sideTags,local.tag)}
+          <button type="button" class="btn ghost clear-filters" data-clear>清除筛选</button>
+        </div>`;
+    }
+
+    function updateResults() {
+      popover?.remove();
+      popover = null;
+      const q = local.q.trim().toLowerCase();
+      const data = entries.filter(({play,record}) => {
+        if (teaching && (play.side!==local.side || (local.source && play.source!==local.source))) return false;
+        if (!teaching && ((local.status==='draft' && !record.draft) || (local.status==='saved' && !record.formal))) return false;
+        const searchTerms = teaching
+          ? [play.title,play.category,play.family,play.description,...(play.tags||[]),...(play.aliases||[]),...(play.keywords||[])]
+          : [play.title];
+        const name = searchTerms.join(' ').toLowerCase();
+        return (!q || name.includes(q) || (q==='pick and roll' && play.id==='roll')) &&
+          (!local.category || (teaching ? play.family || play.category : play.category)===local.category) && (!local.tag || play.tags?.includes(local.tag));
+      });
+      const clear = controls.querySelector('[data-clear]');
+      clear.disabled = !(q || local.category || local.tag || (teaching && local.source));
+      meta.innerHTML = `<span>共 <strong>${data.length}</strong> ${teaching?'节示范':'套战术'}</span>${!teaching&&data.length?`<span>${i('clock',15)} 按最近编辑排序</span>`:''}`;
+      if (data.length) {
+        results.innerHTML = `<div class="card-grid">${data.map(({play,record})=>card(play,record,teaching)).join('')}</div>`;
+      } else if (!teaching && entries.length===0) {
+        results.innerHTML = `<div class="empty-state"><span class="empty-icon">${i('court',29)}</span><h3>还没有个人战术</h3>
+          <p>从一张球场开始，布置你的第一套战术。</p>
+          <div class="creator-actions"><a class="btn primary" data-route="editor" href="#editor?id=new">${i('plus',17)} 开始画战术</a>
+          <button class="btn" type="button" data-copy-example>添加挡拆示例</button></div></div>`;
+      } else {
+        const nba = teaching && local.source==='NBA 案例' && !q && !local.category && !local.tag;
+        results.innerHTML = `<div class="empty-state"><span class="empty-icon">${i(nba?'film':'search',28)}</span>
+          <h3>${nba?'暂无 NBA 案例':'没有符合条件的战术'}</h3>
+          <p>${nba?'可切换到基础示范继续浏览。':'可以清除关键词和筛选，或切换当前分类。'}</p>
+          <button class="btn" type="button" data-empty-clear>${nba?'查看基础示范':'清除筛选'}</button></div>`;
+      }
+    }
+
+    function clearFilters() {
+      Object.assign(local,{q:'',category:'',tag:'',source:''});
+      renderControls();
+      updateResults();
+    }
+    controls.addEventListener('input',event=>{
+      if (event.target.matches('input[data-field]')) {
+        local.q=event.target.value;
+        updateResults();
+      }
+    });
+    controls.addEventListener('change',event=>{
+      const field = event.target.closest('select[data-field]');
+      if (!field) return;
+      local[field.dataset.field]=field.value;
+      updateResults();
+    });
+    controls.addEventListener('click',event=>{
+      const tab = event.target.closest('[data-tab]');
+      if (tab) {
+        local[teaching?'side':'status']=tab.dataset.tab;
+        if (teaching) Object.assign(local,{category:'',tag:''});
+        renderControls();
+        updateResults();
+        controls.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+      }
+      if(event.target.closest('[data-clear]')) clearFilters();
+    });
+    results.addEventListener('click',event=>{
+      if (event.target.closest('[data-empty-clear]')) clearFilters();
+      if (event.target.closest('[data-copy-example]')) copyTeamExample();
+      const button = event.target.closest('[data-menu]');
+      if (!button) return;
+      event.stopPropagation();
+      const existing = popover?.dataset.id === button.dataset.menu;
+      closeMenu();
+      if (existing) return;
+      const id = button.dataset.menu;
+      const rec = records.find(r=>r.id===id);
+      if (!rec) return;
+      popover = document.createElement('div');
+      popover.className = 'action-menu';
+      popover.dataset.id = id;
+      popover.setAttribute('role','menu');
+      popover.innerHTML = [
+        ['edit','pencil','继续编辑'],['copy','copy','复制'],['rename','edit','重命名'],['delete','trash','删除']
+      ].map(([action,icon,label])=>`<button role="menuitem" type="button" data-action="${action}">${i(icon,16)} ${label}</button>`).join('');
+      button.parentElement.append(popover);
+      button.setAttribute('aria-expanded','true');
+      popover.querySelector('button')?.focus();
+      popover.addEventListener('click',e=>{
+        const action = e.target.closest('[data-action]')?.dataset.action;
+        if (!action) return;
+        closeMenu();
+        manageRecord(action,id);
+      });
+    });
+
+    function closeMenu() {
+      popover?.parentElement.querySelector('[data-menu]')?.setAttribute('aria-expanded','false');
+      popover?.remove();
+      popover=null;
+    }
+    function closeOnOutside(event) {
+      if (popover && !event.target.closest('.action-menu')) closeMenu();
+    }
+    function closeOnEscape(event) {
+      if (event.key==='Escape' && popover) {
+        const button = popover.parentElement.querySelector('[data-menu]');
+        closeMenu();
+        button?.focus();
+      }
+    }
+    renderControls();
+    updateResults();
+    document.addEventListener('click',closeOnOutside);
+    document.addEventListener('keydown',closeOnEscape);
+    cleanup=()=>{
+      document.removeEventListener('click',closeOnOutside);
+      document.removeEventListener('keydown',closeOnEscape);
+    };
+  }
+
+  function manageRecord(action,id) {
+    const records = clone(loadRecords());
+    const row = records.find(r=>r.id===id);
+    const current = row?.formal || row?.draft;
+    if (!current) return;
+    if (action==='edit') return PL.go('editor',{id});
+    if (action==='copy') {
+      try {
+        PL.saveDraft({...clone(row.draft || current), id:PL.newId(), title:`${current.title}（副本）`});
+        PL.toast('副本已添加，可单独编辑');
+        PL.go('personal');
+      } catch { PL.toast('浏览器存储不可用，复制未完成'); }
+      return;
+    }
+    if (action==='rename') {
+      const dialog = PL.modal({
+        title:'重命名战术',
+        body:`<form id="rename-form"><label class="dialog-field">战术名称<input required maxlength="80" name="title" value="${e(current.title)}" autofocus></label><p class="form-error" hidden>请输入战术名称。</p></form>`,
+        actions:'<button type="button" class="btn" data-close-dialog>取消</button><button class="btn primary" form="rename-form" type="submit">保存名称</button>'
+      });
+      dialog.querySelector('form').addEventListener('submit',event=>{
+        event.preventDefault();
+        const title = new FormData(event.target).get('title').trim();
+        if (!title) {dialog.querySelector('.form-error').hidden=false;return;}
+        if (row.formal) row.formal.title=title;
+        if (row.draft) row.draft.title=title;
+        try {putRecords(records); PL.toast('战术已重命名'); PL.go('personal');}
+        catch {PL.toast('浏览器存储不可用，重命名未完成');}
+      });
+      return;
+    }
+    if (action==='delete') {
+      const dialog = PL.modal({
+        title:'删除战术',
+        body:`<p>确定删除 <strong>「${e(current.title)}」</strong>？它的正式战术和草稿都会被移除。</p>`,
+        actions:'<button class="btn" type="button" data-close-dialog autofocus>取消</button><button class="btn danger" type="button" data-delete>删除战术</button>'
+      });
+      dialog.querySelector('[data-delete]').addEventListener('click',()=>{
+        try {putRecords(records.filter(r=>r.id!==id));PL.toast('战术已删除');PL.go('personal');}
+        catch {PL.toast('浏览器存储不可用，删除未完成');}
+      });
+    }
+  }
+
+  document.addEventListener('click',event=>{
+    const link=event.target.closest('a[data-route]');
+    if (!link || event.button!==0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.defaultPrevented) return;
+    const href=link.getAttribute('href');
+    if(!href?.startsWith('#')) return;
+    const [name,query='']=href.slice(1).split('?');
+    if(!validViews.has(name)) return;
+    event.preventDefault();
+    PL.go(name,Object.fromEntries(new URLSearchParams(query)));
+  });
+  const viewChanged = () => {
+    if (location.hash !== renderedHash) render();
+  };
+  window.addEventListener('popstate',viewChanged);
+  window.addEventListener('hashchange',viewChanged);
+  PL.start = () => {
+    history.scrollRestoration = 'manual';
+    render();
+    document.querySelector('.skip-link').addEventListener('click',event=>{event.preventDefault();root.focus();});
+  };
+})();

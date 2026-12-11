@@ -1,0 +1,16 @@
+{
+  "name": "project-playlines",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:worker": "node scripts/build-worker.mjs",
+    "dev": "node --env-file-if-exists=.env server.mjs",
+    "start": "node --env-file-if-exists=.env server.mjs",
+    "test": "node --test tests/generation.test.mjs",
+    "test:browser": "node tests/prd.mjs",
+    "test:generate": "node tests/generation-ui.mjs"
+  }
+}
