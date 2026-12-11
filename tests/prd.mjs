@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { eventually, launchBrowser } from './playwright.mjs';
 
 const base = new URL(process.env.PLAYLINES_URL || 'http://127.0.0.1:4317');
@@ -60,6 +61,25 @@ function sampleRecords() {
     { id: simple.id, formal: simple, draft: null, date: 2 },
     { id: draftOnly.id, formal: null, draft: draftOnly, date: 1 },
   ];
+}
+
+function responsiveRecords() {
+  const records = sampleRecords();
+  records[0].formal.scenarios[0].name = '挤过后连续补防弱侧底角和上线接球点的防守变体';
+  for (const direction of ['left', 'right']) {
+    const hoop = [direction === 'left' ? 84 / 9 : 816 / 9, 50];
+    const start = [direction === 'left' ? 32 : 68, 45];
+    const finish = makeAction('shot', 'o1', [start, hoop], '进攻 1 号出手');
+    const frames = branchFrames(true);
+    frames[3].players[0] = { id: 'o1', x: start[0], y: start[1] };
+    frames[4] = makeFrame('finish', '全场出手', null, [finish], { o1: start });
+    frames[4].ballAction = finish;
+    const id = `qa-full-${direction}`;
+    const title = direction === 'left' ? '验收全场左攻与演示长标题换向检查' : '验收全场右攻';
+    const formal = { id, title, side: 'personal', category: '个人攻防', court: 'full', direction, timeMode: 'auto', frames };
+    records.push({ id, formal, draft: null, date: 1 });
+  }
+  return records;
 }
 
 const attr = (page, key, value) => page.locator(`[${key}="${value}"]`);
@@ -410,7 +430,63 @@ test('A15', '进度与步进定位到同一画面', async ({ page }) => {
   assert.deepEqual(await status(), expected);
   await content(command(page, 'play'), /继续/);
 }, personal);
+
+async function stageFit(page, { tight = false, minWidth = 0, maxWidth = Infinity } = {}) {
+  const measure = await playerBoard(page).evaluate((svg) => {
+    const view = svg.viewBox.baseVal;
+    const matrix = svg.getScreenCTM();
+    const stage = svg.closest('[data-ui="board"]');
+    const box = stage.getBoundingClientRect();
+    const points = [[view.x, view.y], [view.x + view.width, view.y],
+      [view.x, view.y + view.height], [view.x + view.width, view.y + view.height]]
+      .map(([x, y]) => new DOMPoint(x, y).matrixTransform(matrix));
+    const xs = points.map((point) => point.x);
+    const ys = points.map((point) => point.y);
+    return {
+      viewBox: [view.width, view.height],
+      window: [innerWidth, innerHeight],
+      horizontal: Math.hypot(matrix.a, matrix.b), vertical: Math.hypot(matrix.c, matrix.d),
+      drawn: { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) },
+      stage: box.toJSON(),
+      overflow: [document.documentElement, svg.closest('.pl-page')].some((element) =>
+        element.scrollWidth > element.clientWidth + 1)
+    };
+  });
+  const { drawn, stage } = measure;
+  const width = drawn.right - drawn.left;
+  const height = drawn.bottom - drawn.top;
+  assert.deepEqual(measure.viewBox, [900, 560]);
+  assert.ok(width > 0 && height > 0 && Math.abs(measure.horizontal / measure.vertical - 1) <= 0.01, 'SVG axes use the same scale');
+  assert.ok(drawn.left >= stage.left - 1 && drawn.right <= stage.right + 1 &&
+    drawn.top >= stage.top - 1 && drawn.bottom <= stage.bottom + 1, 'all four corners of the court are visible');
+  assert.ok(width >= minWidth && width <= maxWidth,
+    `projected court width ${width.toFixed(1)} px at ${measure.window.join(' × ')} (expected ${minWidth}–${maxWidth})`);
+  if (tight) {
+    assert.ok(Math.abs(stage.width - width) <= 2, 'court fills the available stage width');
+    assert.ok(Math.abs(stage.height - height) <= 2, `stage differs from drawn court by ${(stage.height - height).toFixed(1)} px`);
+  }
+  assert.equal(measure.overflow, false, 'no horizontal overflow');
+  return drawn;
+}
+
+async function captureResponsive(page, file) {
+  const folder = process.env.PLAYLINES_SCREENSHOTS;
+  if (!folder) return;
+  await mkdir(folder, { recursive: true });
+  await page.screenshot({ path: join(folder, file), animations: 'disabled' });
+}
+
+async function assertTouchControls(page) {
+  for (const name of ['present', 'back-step', 'play', 'next-step']) {
+    const box = await command(page, name).boundingBox();
+    assert.ok(box && box.width >= 44 && box.height >= 44, `${name} supplies a 44 px touch target`);
+  }
+  const range = await ui(page, 'range').boundingBox();
+  assert.ok(range && range.height >= 44, 'progress supplies a 44 px touch area');
+}
+
 test('A16', '切换情景与演示模式连续', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await visit(page);
   await onPlayer(page);
   await seek(page, 2.4);
@@ -421,9 +497,15 @@ test('A16', '切换情景与演示模式连续', async ({ page }) => {
   const note = await ui(page, 'comment-title').innerText();
   await command(page, 'present').click();
   await visible(page.locator('.pl-present'));
+  await page.waitForFunction(() => document.fullscreenElement?.classList.contains('pl-present'));
   await atTime(page, 1.3);
-  await command(page, 'present').click();
+  const screen = await stageFit(page);
+  assert.ok(Math.abs((screen.left + screen.right) / 2 - 720) <= 3, 'desktop presentation court is centered');
+  await below(page.locator('.pl-controls'), playerBoard(page));
+  await captureResponsive(page, 'desktop-presentation.png');
+  await page.evaluate(() => document.exitFullscreen());
   await count(page.locator('.pl-present'), 0);
+  assert.ok(await command(page, 'present').evaluate((button) => document.activeElement === button), 'native exit restores focus');
   await atTime(page, 1.3);
   assert.equal(await ui(page, 'step-select').inputValue(), '0.3');
   assert.equal(await ui(page, 'comment-title').innerText(), note);
@@ -432,7 +514,68 @@ test('A16', '切换情景与演示模式连续', async ({ page }) => {
   await atTime(page, 1.3);
   assert.equal(await ui(page, 'step-select').inputValue(), '0.3');
   assert.equal(await command(page, 'scenario', 'qa-under').getAttribute('aria-pressed'), 'true');
-}, personal);
+
+  await page.locator('.pl-page').evaluate((element) => {
+    element.requestFullscreen = () => Promise.reject(new DOMException('Test denied fullscreen', 'NotAllowedError'));
+  });
+  await command(page, 'present').click();
+  await visible(page.locator('.pl-present'));
+  assert.equal(await page.evaluate(() => document.fullscreenElement), null);
+  await page.keyboard.press('Escape');
+  await count(page.locator('.pl-present'), 0);
+  assert.ok(await command(page, 'present').evaluate((button) => document.activeElement === button), 'Escape restores focus');
+  await atTime(page, 1.3);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await command(page, 'back').click();
+  await onPlayer(page, '验收全场左攻与演示长标题换向检查');
+  await page.locator('.pl-page').evaluate((element) => { element.requestFullscreen = undefined; });
+  await seek(page, 2.4);
+  await ui(page, 'step-select').selectOption('0.1');
+  await command(page, 'speed', '0.5').click();
+  await command(page, 'filter', 'offense').click();
+  const before = await coordinates(playerBoard(page));
+  const routes = await routeInk(playerBoard(page));
+  await command(page, 'present').tap();
+  await visible(page.locator('.pl-present'));
+  await eventually(() => stageFit(page, { tight: true, minWidth: 360, maxWidth: 368 }));
+  await assertTouchControls(page);
+  await captureResponsive(page, 'phone-portrait.png');
+  await page.setViewportSize({ width: 844, height: 390 });
+  const landscape = await eventually(() => stageFit(page, { minWidth: 400 }));
+  const controls = await page.locator('.pl-controls').boundingBox();
+  const lowerControl = await command(page, 'next-step').boundingBox();
+  assert.ok(controls.x >= landscape.right - 1 && landscape.top >= 0 && landscape.bottom <= 391 &&
+    lowerControl.y + lowerControl.height <= 391, 'court and main controls are visible side by side');
+  await atTime(page, 2.4);
+  assert.deepEqual(await coordinates(playerBoard(page)), before);
+  assert.equal(await routeInk(playerBoard(page)), routes);
+  await assertRoster(playerBoard(page));
+  await assertTouchControls(page);
+  await captureResponsive(page, 'phone-landscape.png');
+  await command(page, 'next-step').tap();
+  await atTime(page, 2.5);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await atTime(page, 2.5);
+  await command(page, 'present').tap();
+  await atTime(page, 2.5);
+  assert.equal(await ui(page, 'step-select').inputValue(), '0.1');
+  for (const [group, option] of [['mode', 'time'], ['speed', '0.5'], ['filter', 'offense']]) {
+    assert.equal(await command(page, group, option).getAttribute('aria-pressed'), 'true');
+  }
+  await command(page, 'next-step').tap();
+  await atTime(page, 2.6);
+
+  await seek(page, 0.5);
+  await command(page, 'play').tap();
+  await command(page, 'present').tap();
+  await page.setViewportSize({ width: 844, height: 390 });
+  await content(command(page, 'play'), /暂停/);
+  await eventually(async () => assert.ok(Number(await ui(page, 'range').inputValue()) > 0.65, 'playback continues across presentation and rotation'));
+  await command(page, 'present').tap();
+  await content(command(page, 'play'), /暂停/);
+  await command(page, 'play').tap();
+}, { records: responsiveRecords, touch: true });
 test('A17', '持球环、飞行状态和球点', async ({ page }) => {
   await visit(page);
   await onPlayer(page);
@@ -1107,15 +1250,61 @@ async function below(later, earlier) {
   const prev = await earlier.boundingBox();
   assert.ok(next && prev && next.y >= prev.y + prev.height - 2, 'narrow screen places controls after court');
 }
+
+async function assertFullCourt(court) {
+  const geometry = await court.evaluate((svg) => {
+    const inverse = svg.getCTM().inverse();
+    const circles = (name) => [...svg.querySelectorAll(`[data-court-line="${name}"]`)].map((circle) => {
+      const matrix = inverse.multiply(circle.getCTM());
+      const radius = circle.r.baseVal.value;
+      const center = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(matrix);
+      return [center.x, center.y, radius * Math.hypot(matrix.a, matrix.b), radius * Math.hypot(matrix.c, matrix.d)]
+        .map((value) => Math.round(value * 100) / 100);
+    }).sort((a, b) => a[0] - b[0]);
+    const arcs = [...svg.querySelectorAll('[data-court-line="free-throw"], [data-court-line="free-throw-back"]')]
+      .map((arc) => {
+        const { width, height } = arc.getBBox();
+        const matrix = inverse.multiply(arc.getCTM());
+        return width * 2 * Math.hypot(matrix.a, matrix.b) / (height * Math.hypot(matrix.c, matrix.d));
+      });
+    return { rings: circles('rim'), center: circles('center'), arcs };
+  });
+  assert.deepEqual(geometry.rings.map(([x, y]) => [x, y]), [[84, 280], [816, 280]], 'saved shots use the same two hoops');
+  assert.ok(geometry.rings.every(([, , rx, ry]) => rx > 0 && rx === ry), 'both hoops are round');
+  assert.equal(geometry.center.length, 1);
+  const [[x, y, rx, ry]] = geometry.center;
+  assert.deepEqual([x, y], [450, 280]);
+  assert.ok(rx > 0 && rx === ry, 'the center circle is round');
+  assert.equal(geometry.arcs.length, 4);
+  assert.ok(geometry.arcs.every((ratio) => Math.abs(ratio - 1) < 0.01), 'each free-throw half-circle is round');
+}
+
 test('A46', '响应式顺序、返回保留过滤和草稿恢复', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await visit(page);
   await field(page, 'q').fill('挡拆');
   await onPlayer(page);
+  await stageFit(page);
   const wideBoard = await playerBoard(page).boundingBox();
   const wideRail = await page.locator('.pl-rail').boundingBox();
   assert.ok(wideRail.x > wideBoard.x + wideBoard.width - 4);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await below(page.locator('.pl-controls'), playerBoard(page));
+  await captureResponsive(page, 'desktop-player.png');
+  for (const [width, height] of [[320, 568], [390, 844], [430, 932]]) {
+    await page.setViewportSize({ width, height });
+    await stageFit(page, { tight: true, minWidth: width - 30, maxWidth: width - 22 });
+    await below(page.locator('.pl-controls'), playerBoard(page));
+    await below(page.locator('.pl-rail-frames'), page.locator('.pl-controls'));
+    await below(page.locator('.pl-commentary'), page.locator('.pl-rail-frames'));
+    await assertRoster(playerBoard(page));
+    await assertTouchControls(page);
+  }
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.locator('.pl-page').evaluate((element) => { element.requestFullscreen = undefined; });
+  await command(page, 'present').tap();
+  await stageFit(page, { tight: true, minWidth: 290 });
+  await assertTouchControls(page);
+  await command(page, 'present').tap();
+  await stageFit(page, { tight: true, minWidth: 290 });
   await command(page, 'back').click();
   assert.equal(await field(page, 'q').inputValue(), '挡拆');
   await menu(page, 'qa-pnr', 'edit');
@@ -1125,7 +1314,50 @@ test('A46', '响应式顺序、返回保留过滤和草稿恢复', async ({ page
   await page.reload();
   assert.equal(await field(page, 'note').inputValue(), '窄屏草稿自动保存');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no horizontal document overflow');
-}, personal);
+
+  await visit(page);
+  await field(page, 'q').fill('');
+  for (const [title, hoop] of [['验收全场左攻与演示长标题换向检查', 84], ['验收全场右攻', 816]]) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await onPlayer(page, title);
+    const court = playerBoard(page);
+    await stageFit(page);
+    await assertFullCourt(court);
+    await page.setViewportSize({ width: 320, height: 568 });
+    await stageFit(page, { tight: true, minWidth: 290 });
+    await assertFullCourt(court);
+    await assertRoster(court);
+    await content(ui(page, 'ball-state'), /进攻 1 号持球/);
+    await lastFrame(page);
+    const tip = await actionOn(court, 'shot', 'o1').locator('polygon').evaluate((arrow) => {
+      const point = arrow.points.getItem(0);
+      return [point.x, point.y];
+    });
+    assert.ok(Math.hypot(tip[0] - hoop, tip[1] - 280) < 7, 'release arrow terminates at the old hoop');
+    await command(page, 'tab', 'images').click();
+    const finalCourt = ui(page, 'view').locator('svg.pl-court').last();
+    await assertFullCourt(finalCourt);
+    await assertRoster(finalCourt);
+    const png = await downloadBytes(page, command(page, 'export-one').last(), '.png');
+    assertPng(png);
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1800, 1120]);
+    await command(page, 'back').click();
+  }
+
+  await startEditor(page, { full: true });
+  await setBall(page, 'o1');
+  await ed(page, 'add').click();
+  await ed(page, 'preview').click();
+  await stageFit(page, { tight: true, minWidth: 290 });
+  await assertFullCourt(playerBoard(page));
+  await assertRoster(playerBoard(page));
+  await page.locator('.pl-page').evaluate((element) => { element.requestFullscreen = undefined; });
+  await command(page, 'present').tap();
+  await stageFit(page, { tight: true, minWidth: 290 });
+  await assertFullCourt(playerBoard(page));
+  await assertTouchControls(page);
+  await captureResponsive(page, 'phone-preview-320.png');
+}, { records: responsiveRecords, touch: true });
 async function checkAllFrames(page) {
   for (let frame = 0; frame < await frameCount(page); frame++) {
     await jump(page, frame);
@@ -1241,7 +1473,7 @@ const browser = await launchBrowser();
 const results = [];
 try {
   for (const item of selected) {
-    const context = await browser.newContext({ viewport: { width: 1440, height: 970 }, acceptDownloads: true });
+    const context = await browser.newContext({ viewport: { width: 1440, height: 970 }, acceptDownloads: true, hasTouch: item.touch === true });
     context.setDefaultTimeout(2500);
     context.setDefaultNavigationTimeout(20_000);
     try {

@@ -290,7 +290,8 @@
 
     let frames, timing, animation, tickBefore, refs;
     let statusKey = '';
-    let viewRoot;
+    let viewRoot, subhead;
+    let nativePresentation = false;
     const currentScenario = () => scenarios.find((scenario) => scenario.id === state.scenario);
 
     function populateFrames() {
@@ -337,8 +338,13 @@
       </div>`;
     }
 
-    function renderSubHeader() {
-      viewRoot.querySelector('[data-ui="subhead"]').innerHTML = subHeader();
+    function placeSubHeader() {
+      if (state.present) refs.settings.append(subhead);
+      else viewRoot.querySelector('[data-ui="view"]').before(subhead);
+    }
+
+    function renderPresentControl() {
+      viewRoot.querySelector('[data-ui="present-toggle"]').innerHTML = state.tab === 'play' ? button(state.present ? '退出演示' : '演示模式', 'present', { glyph: state.present ? 'minimize' : 'maximize', pressed: state.present }) : '';
     }
 
     function renderPage() {
@@ -368,20 +374,23 @@
         <dialog class="pl-lightbox" aria-label="关键帧图片预览"></dialog>
       </article>`;
       viewRoot = root.querySelector('.pl-page');
+      subhead = viewRoot.querySelector('[data-ui="subhead"]');
       renderBody();
     }
 
     function renderBody() {
       const view = viewRoot.querySelector('[data-ui="view"]');
-      viewRoot.querySelector('[data-ui="present-toggle"]').innerHTML = state.tab === 'play' ? button(state.present ? '退出演示' : '演示模式', 'present', { glyph: state.present ? 'minimize' : 'maximize', pressed: state.present }) : '';
+      view.before(subhead);
+      renderPresentControl();
       viewRoot.querySelectorAll('[role="tab"]').forEach((node) => node.setAttribute('aria-selected', String(node.dataset.value === state.tab)));
-      renderSubHeader();
+      subhead.innerHTML = subHeader();
       refs = {};
       statusKey = '';
 
       if (state.tab === 'play') {
         view.innerHTML = playerMarkup();
         view.querySelectorAll('[data-ui]').forEach((node) => { refs[node.dataset.ui] = node; });
+        placeSubHeader();
         refreshPlayer();
         return;
       }
@@ -391,18 +400,20 @@
     function playerMarkup() {
       return `<div class="pl-workspace">
         <div class="pl-stage">
-          <div class="pl-stage-head">
-            <div class="pl-stage-title">
-              <span class="pl-frame-indicator" data-ui="frame-number"></span>
-              <strong data-ui="frame-title"></strong>
+          <div class="pl-stage-main">
+            <div class="pl-stage-head">
+              <div class="pl-stage-title">
+                <span class="pl-frame-indicator" data-ui="frame-number"></span>
+                <strong data-ui="frame-title"></strong>
+              </div>
+              <div class="pl-stage-options">
+                ${button('显示球', 'ball', { pressed: state.showBall, extra: 'pl-quiet-button' })}
+                ${button('边注', 'notes', { pressed: state.notes, extra: 'pl-quiet-button' })}
+              </div>
             </div>
-            <div class="pl-stage-options">
-              ${button('显示球', 'ball', { pressed: state.showBall, extra: 'pl-quiet-button' })}
-              ${button('边注', 'notes', { pressed: state.notes, extra: 'pl-quiet-button' })}
-            </div>
+            <div class="pl-board" data-ui="board" aria-label="篮球战术球场"></div>
+            <div class="pl-board-note" data-ui="notes" ${state.notes ? '' : 'hidden'}></div>
           </div>
-          <div class="pl-board" data-ui="board" aria-label="篮球战术球场"></div>
-          <div class="pl-board-note" data-ui="notes" ${state.notes ? '' : 'hidden'}></div>
           <div class="pl-controls">
             <div class="pl-scrub-meta"><label for="pl-time-range">演示进度</label><output for="pl-time-range" data-ui="progress"></output><span class="pl-clock" data-ui="clock" hidden></span></div>
             <input class="pl-range" id="pl-time-range" data-ui="range" type="range" min="0" max="${timing.duration}" step="0.001" value="${state.t}" ${timing.duration ? '' : 'disabled'}>
@@ -423,6 +434,7 @@
                 </select>
               </label>
             </div>
+            <div class="pl-presentation-settings" data-ui="settings"></div>
           </div>
         </div>
         <aside class="pl-rail" aria-label="战术讲解与关键帧">
@@ -664,22 +676,45 @@
       }
     }
 
+    function focusPresentControl() {
+      viewRoot.querySelector('[data-command="present"]')?.focus({ preventScroll: true });
+    }
+
     function updatePresentation(present) {
       state.present = present;
-      viewRoot.classList.toggle('pl-present', state.present);
-      viewRoot.querySelector('[data-ui="present-toggle"]').innerHTML = button(state.present ? '退出演示' : '演示模式', 'present', { glyph: state.present ? 'minimize' : 'maximize', pressed: state.present });
+      viewRoot.classList.toggle('pl-present', present);
+      placeSubHeader();
+      renderPresentControl();
+      focusPresentControl();
+    }
+
+    async function exitNativePresentation() {
+      if (document.fullscreenElement !== viewRoot) return;
+      try {
+        await document.exitFullscreen();
+      } catch {}
+    }
+
+    async function enterNativePresentation() {
+      try {
+        await viewRoot.requestFullscreen?.();
+        if (!state.present) await exitNativePresentation();
+      } catch {}
     }
 
     function togglePresentation() {
       updatePresentation(!state.present);
-      if (state.present) viewRoot.requestFullscreen?.().catch(() => {});
-      else if (document.fullscreenElement === viewRoot) document.exitFullscreen?.().catch(() => {});
-      viewRoot.querySelector('[data-command="present"]')?.focus({ preventScroll: true });
+      if (state.present) void enterNativePresentation();
+      else void exitNativePresentation();
     }
 
     function fullscreenChanged() {
-      if (!document.fullscreenElement && state.present) {
-        updatePresentation(false);
+      const wasNative = nativePresentation;
+      nativePresentation = document.fullscreenElement === viewRoot;
+      if (nativePresentation && !state.present) void exitNativePresentation();
+      if (wasNative && !nativePresentation) {
+        if (state.present) updatePresentation(false);
+        else focusPresentControl();
       }
     }
 
@@ -773,8 +808,12 @@
     }
 
     function keydown(event) {
-      if (event.key === 'Escape' && state.present && !viewRoot.querySelector('dialog').open) togglePresentation();
-      if (event.target.closest('input, select, textarea, button, dialog, [contenteditable]')) return;
+      if (event.key === 'Escape' && state.present && !viewRoot.querySelector('dialog').open) {
+        event.preventDefault();
+        togglePresentation();
+        return;
+      }
+      if (event.target.closest?.('input, select, textarea, button, dialog, [contenteditable]')) return;
       if (state.tab !== 'play' || event.altKey || event.metaKey || event.ctrlKey) return;
       if (event.key === ' ' || event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
         event.preventDefault();
@@ -794,13 +833,14 @@
     return () => {
       rememberPlayback();
       stop();
+      state.present = false;
       root.removeEventListener('click', click);
       root.removeEventListener('input', input);
       root.removeEventListener('change', change);
       document.removeEventListener('keydown', keydown);
       document.removeEventListener('fullscreenchange', fullscreenChanged);
       window.removeEventListener('pagehide', rememberPlayback);
-      if (document.fullscreenElement === viewRoot) document.exitFullscreen?.().catch(() => {});
+      void exitNativePresentation();
     };
   };
 })();

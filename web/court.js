@@ -4,6 +4,9 @@
   const PL = window.PL ||= {};
   const width = 900;
   const height = 560;
+  const halfRightRimX = 770;
+  const fullLeftRimX = 84;
+  const mirrorCourt = `translate(${width} 0) scale(-1 1)`;
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
   const colors = {
     line: '#fff7e8', offense: '#b84427', defense: '#216963', tokenInk: '#fffaf2', tokenStroke: '#fff5e2',
@@ -48,14 +51,29 @@
   function halfLines(dark) {
     return `
       <path d="M534 201H862V359H534Z" fill="${dark ? '#8f9b78' : '#9a5b33'}" fill-opacity=".12" />
-      <path d="M534 201H862V359H534Z M534 221A94 59 0 0 0 534 339
+      <path d="M534 201H862V359H534Z
         M862 58H746C552 58 375 148 375 280S552 502 746 502H862
-        M768 242A68 38 0 0 0 768 318" />
-      <path d="M534 223A94 57 0 0 1 534 337" fill="none" stroke="${dark ? '#5d7768' : '#be946b'}" stroke-dasharray="7 8" />
+        M768 242A38 38 0 0 0 768 318" />
+      <path data-court-line="free-throw" d="M534 221A59 59 0 0 0 534 339" />
+      <path data-court-line="free-throw-back" d="M534 221A59 59 0 0 1 534 339" stroke="${dark ? '#5d7768' : '#be946b'}" stroke-dasharray="7 8" />
       <path d="M796 250V310" stroke-width="4.3" />
       <path d="M782 280H796" stroke-width="3" />
-      <circle cx="770" cy="280" r="12" fill="none" stroke-width="3.2" />
+      <circle data-court-line="rim" cx="${halfRightRimX}" cy="280" r="12" stroke-width="3.2" />
       <path d="M624 201V192M696 201V192M722 201V192M624 359V368M696 359V368M722 359V368" stroke-width="2.3" />`;
+  }
+
+  function fullEndLines(dark) {
+    return `
+      <path d="M38 208H216V352H38Z" fill="${dark ? '#8f9b78' : '#9a5b33'}" fill-opacity=".12" />
+      <path d="M38 208H216V352H38Z
+        M38 64H${fullLeftRimX}A216 216 0 0 1 ${fullLeftRimX} 496H38
+        M${fullLeftRimX} 242A38 38 0 0 1 ${fullLeftRimX} 318" />
+      <path data-court-line="free-throw" d="M216 226A54 54 0 0 1 216 334" />
+      <path data-court-line="free-throw-back" d="M216 226A54 54 0 0 0 216 334" stroke="${dark ? '#5d7768' : '#be946b'}" stroke-dasharray="7 8" />
+      <path d="M66 254V306" stroke-width="4.3" />
+      <path d="M66 280H74" stroke-width="3" />
+      <circle data-court-line="rim" cx="${fullLeftRimX}" cy="280" r="10" stroke-width="3.2" />
+      <path d="M116 208V200M152 208V200M116 352V360M152 352V360" stroke-width="2.3" />`;
   }
 
   function floor(full, direction, dark, palette) {
@@ -77,11 +95,11 @@
       <g fill="none" stroke="${palette.line}" stroke-width="2.7" stroke-linejoin="round" stroke-linecap="round">
         <rect x="38" y="31" width="824" height="498" />
         ${full
-          ? `<g transform="translate(431 0) scale(.5 1)">${halfLines(dark)}</g>
-            <g transform="translate(469 0) scale(-.5 1)">${halfLines(dark)}</g>
-            <path d="M450 31V529" /><ellipse cx="450" cy="280" rx="38" ry="55" />`
-          : `<g ${direction === 'left' ? 'transform="translate(900 0) scale(-1 1)"' : ''}>
-              ${halfLines(dark)}<path d="M38 225A79 55 0 0 1 38 335" />
+          ? `<g>${fullEndLines(dark)}</g>
+            <g transform="${mirrorCourt}">${fullEndLines(dark)}</g>
+            <path d="M450 31V529" /><circle data-court-line="center" cx="450" cy="280" r="55" />`
+          : `<g ${direction === 'left' ? `transform="${mirrorCourt}"` : ''}>
+              ${halfLines(dark)}<path d="M38 225A55 55 0 0 1 38 335" />
             </g>`}
       </g>`;
   }
@@ -310,7 +328,7 @@
   };
 
   PL.hoop = (court = 'half', direction = 'right') => {
-    const rim = court === 'full' ? 816 : 770;
+    const rim = court === 'full' ? width - fullLeftRimX : halfRightRimX;
     return pct([direction === 'left' ? width - rim : rim, height / 2]);
   };
 
