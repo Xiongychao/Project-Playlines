@@ -127,3 +127,7 @@ A48 逐帧看了开场同号五组对位、掩护者 4 号在防守 1 号侧面�
 本机另使用真实 `deepseek-flash` 生成「1号绕锥后助攻2号上篮」。HTTP 200，核对四帧十人、传球和上篮、0.1 秒步进、刷新恢复以及下载 HTML 后断网演示。实战增量的测试运行在本机，线上生产结果沿用上文已记录的版本。逐课放行、阻塞和实际下载见 [实战战术库交付记录](competition-delivery.md)。
 
 复验输出随本机证据留档。[实战浏览器日志](../test-results/competition-evidence/competition-ui.log) · [A01–A51 日志](../test-results/competition-evidence/prd-A01-A51.log) · [数据、渲染与生成单测](../test-results/competition-evidence/unit-tests.log)
+
+## 球场比例 v2.0 本地验收
+
+实现提交 `0299e8f`。半场与全场按场线内缘分别量得 14 × 15 m、28 × 15 m。CB-T01–CB-T19 逐点结果、A01–A51 回归、A48 目检、下载件和复跑命令见 [球场比例修正验收记录](court-v2-acceptance.md)。

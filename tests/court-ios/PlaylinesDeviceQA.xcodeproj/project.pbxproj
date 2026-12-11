@@ -1,0 +1,32 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1;
+ classes = {};
+ objectVersion = 56;
+ objects = {
+  000000000000000000000001 = {isa = PBXProject; attributes = { LastSwiftUpdateCheck = 1600; LastUpgradeCheck = 1600; TargetAttributes = { 000000000000000000000011 = { CreatedOnToolsVersion = 16.0; }; 000000000000000000000012 = { CreatedOnToolsVersion = 16.0; TestTargetID = 000000000000000000000011; }; }; }; buildConfigurationList = 000000000000000000000031; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en, Base); mainGroup = 000000000000000000000002; productRefGroup = 000000000000000000000003; projectDirPath = ""; targets = (000000000000000000000011, 000000000000000000000012); };
+  000000000000000000000002 = {isa = PBXGroup; children = (000000000000000000000004,000000000000000000000005,000000000000000000000003); sourceTree = "<group>"; };
+  000000000000000000000003 = {isa = PBXGroup; name = Products; children = (000000000000000000000007,000000000000000000000008); sourceTree = "<group>"; };
+  000000000000000000000004 = {isa = PBXGroup; path = App; children = (000000000000000000000009); sourceTree = "<group>"; };
+  000000000000000000000005 = {isa = PBXGroup; path = DeviceUITests; children = (00000000000000000000000A); sourceTree = "<group>"; };
+  000000000000000000000007 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PlaylinesDeviceQA.app; sourceTree = BUILT_PRODUCTS_DIR; };
+  000000000000000000000008 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DeviceUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+  000000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
+  00000000000000000000000A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceUITests.swift; sourceTree = "<group>"; };
+  00000000000000000000000B = {isa = PBXBuildFile; fileRef = 000000000000000000000009; };
+  00000000000000000000000C = {isa = PBXBuildFile; fileRef = 00000000000000000000000A; };
+  000000000000000000000011 = {isa = PBXNativeTarget; buildConfigurationList = 000000000000000000000032; buildPhases = (000000000000000000000021); buildRules = (); dependencies = (); name = PlaylinesDeviceQA; productName = PlaylinesDeviceQA; productReference = 000000000000000000000007; productType = "com.apple.product-type.application"; };
+  000000000000000000000012 = {isa = PBXNativeTarget; buildConfigurationList = 000000000000000000000033; buildPhases = (000000000000000000000022); buildRules = (); dependencies = (000000000000000000000024); name = DeviceUITests; productName = DeviceUITests; productReference = 000000000000000000000008; productType = "com.apple.product-type.bundle.ui-testing"; };
+  000000000000000000000021 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000000B); runOnlyForDeploymentPostprocessing = 0; };
+  000000000000000000000022 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000000C); runOnlyForDeploymentPostprocessing = 0; };
+  000000000000000000000023 = {isa = PBXContainerItemProxy; containerPortal = 000000000000000000000001; proxyType = 1; remoteGlobalIDString = 000000000000000000000011; remoteInfo = PlaylinesDeviceQA; };
+  000000000000000000000024 = {isa = PBXTargetDependency; target = 000000000000000000000011; targetProxy = 000000000000000000000023; };
+  000000000000000000000031 = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000041); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+  000000000000000000000032 = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000042); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+  000000000000000000000033 = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000043); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+  000000000000000000000041 = {isa = XCBuildConfiguration; buildSettings = { SDKROOT = iphonesimulator; IPHONEOS_DEPLOYMENT_TARGET = 18.0; SWIFT_VERSION = 5.0; GENERATE_INFOPLIST_FILE = YES; CODE_SIGNING_ALLOWED = NO; }; name = Debug; };
+  000000000000000000000042 = {isa = XCBuildConfiguration; buildSettings = { PRODUCT_NAME = "$(TARGET_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = org.playlines.scratch.deviceqa; TARGETED_DEVICE_FAMILY = 1; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; }; name = Debug; };
+  000000000000000000000043 = {isa = XCBuildConfiguration; buildSettings = { PRODUCT_NAME = "$(TARGET_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = org.playlines.scratch.deviceqa.UITests; TARGETED_DEVICE_FAMILY = 1; GENERATE_INFOPLIST_FILE = YES; TEST_TARGET_NAME = PlaylinesDeviceQA; }; name = Debug; };
+ };
+ rootObject = 000000000000000000000001;
+}
