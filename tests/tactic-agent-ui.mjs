@@ -146,7 +146,7 @@ async function outcome(page, status, { previousId } = {}) {
   const data = await saved(page);
   const observed = data.notice?.message || data.question?.text || '服务未返回状态';
   if (status === 'awaiting_coach') assert.ok(data.question?.id, observed);
-  else if (status === 'ready') assert.ok(data.current?.id && data.current.id !== previousId, observed);
+  else if (status === 'ready') assert.ok(data.current?.id && data.current.id !== previousId && !data.question, observed);
   else assert.equal(data.notice?.tone,'error',observed);
   return data;
 }
@@ -619,6 +619,33 @@ async function desktop(page, context) {
     assert.equal(data.versions.length,1);
     return { input:f2,question:asked.question,answer:fifth,roles:verifyRoles(data.current.play,'o5'),version:evidenceVersion(data.current) };
   });
+  await record(page,'TA-T28','protocol','repeat-and-expired','浏览器重发同一请求，已答问题的旧引用被拒绝',async () => {
+    await reset(page);
+    const outgoing = page.waitForRequest(item => item.url().endsWith('/api/tactic-agent') && item.method() === 'POST');
+    await send(page,f2);
+    const body = (await outgoing).postDataJSON();
+    const first = await outcome(page,'awaiting_coach');
+    const replay = await page.evaluate(async (request) => {
+      const result = await fetch('./api/tactic-agent',{ method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(request) });
+      const json = await result.json();
+      return { status:result.status, questionId:json.question?.id, requestId:json.requestId, revision:json.stateRevision };
+    },body);
+    assert.deepEqual(replay,{ status:200,questionId:first.question.id,requestId:body.requestId,revision:first.stateRevision });
+    assert.equal((await saved(page)).question.id,first.question.id);
+    await hit(action(page,'answer').filter({ hasText:'5 号' }));
+    const accepted = await outcome(page,'ready');
+    const expired = await page.evaluate(async ({ key, questionId }) => {
+      const { sessionId,stateRevision,stateToken } = JSON.parse(localStorage.getItem(key));
+      const result = await fetch('./api/tactic-agent',{ method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({
+        sessionId,stateRevision,stateToken,questionId,requestId:crypto.randomUUID(),input:'5 号',
+      }) });
+      const json = await result.json();
+      return { status:result.status, stage:json.stage };
+    },{ key:storage,questionId:first.question.id });
+    assert.deepEqual(expired,{ status:409,stage:'question' });
+    assert.equal((await saved(page)).current.id,accepted.current.id);
+    return { replay,expired,version:accepted.current.id };
+  });
   await record(page,'TA-T17','F3','left-basket','全场左攻，1 号传 3 号接球并终结',async () => {
     await reset(page);
     await send(page,f3);
@@ -662,10 +689,10 @@ async function desktop(page, context) {
     await hit(action(page,'cancel-question'));
     await eventually(async () => assert.equal((await saved(page)).question,null));
     const request = page.waitForRequest(item => item.url().endsWith('/api/tactic-agent') && item.method()==='POST');
-    await send(page,f1);
+    await send(page,f3);
     assert.equal((await request).postDataJSON().questionId,undefined);
     const data = await outcome(page,'ready');
-    return { canceledQuestionId:first.question.id,roles:verifyRoles(data.current.play,'o5'),version:evidenceVersion(data.current) };
+    return { canceledQuestionId:first.question.id,roles:verifyRoles(data.current.play,'o3',{ court:'full',direction:'left',screen:false }),version:evidenceVersion(data.current) };
   });
   await record(page,'TA-T08','selection','question-then-anchor','无锚点先问对象，选择版本和帧后用于同指令',async () => {
     let before = (await saved(page))?.current;
@@ -711,11 +738,14 @@ async function desktop(page, context) {
       await send(page,input);
       const asked = await outcome(page,'awaiting_coach');
       assert.equal(asked.question.kind,'locked_scope');
+      const priorCurrent = asked.current?.id;
       await hit(action(page,'answer').filter({ hasText:decision }));
-      const data = await outcome(page,'ready',{ previousId:before.id });
+      const data = await outcome(page,'ready',{ previousId:priorCurrent });
       assert.equal(data.previous.id,before.id);
       if (decision.startsWith('从头')) assert.equal(data.current.play.court,'full');
       else {
+        assert.equal(data.current.sourceVersionId,before.id);
+        assert.equal(data.current.anchorFrameId,anchor.frame.id);
         assert.equal(data.current.play.court,before.play.court);
         assert.equal(data.current.play.direction,before.play.direction);
         assert.deepEqual(data.current.play.frames.slice(0,anchor.anchor+1),before.play.frames.slice(0,anchor.anchor+1));

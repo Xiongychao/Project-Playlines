@@ -24,7 +24,7 @@ function observe(caseId, variant, checkpointId, expected, actual) {
 after(() => { if (evidenceFile) writeFileSync(evidenceFile, JSON.stringify(evidence, null, 2) + '\n'); });
 
 function highScreen(receiver = 'o5') {
-  const catchPositions = { o1: [57, 34], o5: [77, 52], [receiver]: receiver === 'o5' ? [77, 52] : [78, 24] };
+  const catchPositions = { o1: [57, 34], o5: [77, 52], [receiver]: receiver === 'o5' ? [77, 52] : [82, 45] };
   return {
     mode: 'create', court: 'half', direction: 'right', title: '挡拆后传给顺下队友', description: '五对五半场演示。',
     category: '挡拆', tags: ['高位挡拆'], frames: [
@@ -235,7 +235,8 @@ test('TA-T16 independently enforces machine-checkable requirements and leaves ge
   await context.test('geometry stays separate from the machine-check results', () => {
     const result = checkTactic(highScreen(), { requirements: { ...highScreenRequirements(), openingBall: 'o1', geometry: ['往右突破'] } });
     assert.equal(result.passed, true);
-    assert.equal(result.checks.length, 12);
+    assert.equal(result.checks.length, 13);
+    assert.equal(result.checks.at(-1).rule, 'geometry.layup-release');
     assert.ok(!JSON.stringify(result.checks).includes('往右突破'));
     observe('TA-T16', 'geometry separate from machine checks', 'reported-validation', 'only formal checks are reported', result.checks);
   });
@@ -363,6 +364,30 @@ test('labeled threes use the shared court projection and reject an inside-line o
     assert.equal(notCorner.actual.corner, false);
     assert.equal(checkTactic(create(arc), { ...setup, requirements: { ...requirements, geometry: [] } }).passed, true);
   }
+});
+
+test('labeled layups must release near the selected rim and explicit finish constraints match their style', () => {
+  const shot = { kind: 'shot', player: 'o3' };
+  const draft = mirror(highScreen('o3'));
+  draft.court = 'full';
+  const shooter = draft.frames.at(-1).players.find(player => player.id === 'o3');
+  [shooter.x, shooter.y] = [5,18];
+  const observed = diagnostics(checkTactic(draft), 'geometry.layup-release', 'shot');
+  assert.ok(Math.abs(observed.actual.rimDistance - 5.56075) < .001);
+  assert.equal(observed.actual.onCourt, true);
+  [shooter.x, shooter.y] = [10,48];
+  const good = checkTactic(draft, { requirements: { requiredActions: [{ ...shot, finish: 'layup' }] } });
+  assert.equal(good.passed, true, JSON.stringify(good.issues));
+  assert.ok(good.checks.find(check => check.rule === 'geometry.layup-release').actual.rimDistance < 1);
+  diagnostics(checkTactic(draft, { requirements: { requiredActions: [{ ...shot, finish: 'three' }] } }), 'constraint.required', 'shot');
+  const finishingAction = draft.frames.at(-1).actions[0];
+  [shooter.x, shooter.y] = [10,92];
+  Object.assign(finishingAction, { kind: 'pullup', finish: 'three' });
+  assert.equal(checkTactic(draft, { requirements: { requiredActions: [{ ...shot, kind: 'pullup', finish: 'three' }] } }).passed, true);
+  assert.equal(checkTactic(draft, { requirements: { requiredActions: [shot] } }).passed, true);
+  [shooter.x, shooter.y] = [3,50];
+  Object.assign(finishingAction, { kind: 'shot', finish: 'layup' });
+  assert.equal(diagnostics(checkTactic(draft), 'geometry.layup-release', 'shot').actual.onCourt, false);
 });
 
 test('F1–F4 canonical frames carry consistent possession, both baskets and an editable comparison anchor', async context => {

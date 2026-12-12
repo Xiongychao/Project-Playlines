@@ -128,6 +128,7 @@ add('TA-T26','D',['question_identity','options_and_requirements','answer_after_r
 solitary('27','D',[['F4','reload-and-reopen','refresh','close_reopen','restore_instruction','restore_both_and_anchor','restore_trace_and_replay']],desktop);
 add('TA-T28','D',['late_response'],[late]);
 solitary('28','D',[['controlled-foreign-session','retains-local','cross_session']],controlled);
+solitary('28','D',[['protocol','repeat-and-expired','same_request','stale_question']],desktop);
 add('TA-T29','D',['cancel'],[late]);
 solitary('29','D',[['controlled-refresh','manual-retry','refresh_pending','no_auto_resend','manual_retry']],controlled);
 solitary('30','D', [

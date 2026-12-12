@@ -405,6 +405,77 @@ test('anchored intent rejects falsely inferred dribble but accepts it after a re
   assert.deepEqual(explicit.version.requirements.actionOrder, [pass, dribble]);
 });
 
+test('a clear anchored replacement supersedes historical receiver and finisher without hiding a scope blocker', async () => {
+  const original = versioned('o5');
+  const earlier = { kind: 'baseline', player: 'o2' };
+  const previousPass = { kind: 'pass', player: 'o1', target: 'o5' };
+  const previousShot = { kind: 'shot', player: 'o5', finish: 'layup' };
+  original.frames.at(-1).positions.o5 = { x: 86, y: 50 };
+  original.frames.push({ ...structuredClone(original.frames.at(-1)),
+    id: 'original-finish', t: 3, ball: null, actions: [{ ...previousShot, label: '5 号接球上篮。' }] });
+  const oldText = '2 号沿底线反切，1 号随后传给 5 号上篮。';
+  const historical = [
+    quote('direct-base', oldText, 'required_action', previousPass),
+    quote('direct-base', oldText, 'required_action', previousShot),
+    quote('direct-base', oldText, 'order', [earlier, previousPass, previousShot])
+  ];
+  const base = await run('direct-base', oldText, model([
+    call('record_intent', intent(historical)),
+    call('check_tactic', original)
+  ]));
+  assert.equal(base.status, 'ready');
+  const selection = { versionId: base.version.id, frameId: base.version.play.frames[1].id };
+  const input = '到这帧为止别动，之后 5 号继续往里走，1 号改传底角 3 号投三分。';
+  const movement = { kind: 'run', player: 'o5' };
+  const pass = { kind: 'pass', player: 'o1', target: 'o3' };
+  const shot = { kind: 'shot', player: 'o3', finish: 'three' };
+  const offeredConflict = [
+    { kind: 'conflict', field: 'receiver', detail: '旧版是 5 号接球。', alternatives: ['5 号', '3 号'] },
+    { kind: 'conflict', field: 'finisher', detail: '旧版是 5 号终结。', alternatives: ['5 号上篮', '3 号三分'] }
+  ];
+  const move = { ...structuredClone(versioned().frames[1]), id: 'move', t: 2, ball: 'o1',
+    actions: [{ ...movement, label: '5 号继续往里移动。' }] };
+  move.positions.o3 = { x: 90, y: 92 };
+  move.positions.o5 = { x: 56, y: 41 };
+  const receive = { ...move, id: 'receive', t: 3, ball: 'o3', actions: [{ ...pass, label: '传到底角 3 号。' }] };
+  const release = { ...receive, id: 'release', t: 4, ball: null, actions: [{ ...shot, label: '3 号底角出手三分。' }] };
+  const patched = await run('direct-change', input, model([
+    call('record_intent', intent([
+      quote('direct-change', input, 'order', [movement, previousPass, previousShot]),
+      ...historical
+    ], offeredConflict, 'replace_suffix')),
+    ({ input: history }) => {
+      const { blocker, requirements } = JSON.parse(history.at(-1).output);
+      assert.equal(blocker, null);
+      assert.deepEqual(requirements.actionOrder, [earlier, movement, pass, shot]);
+      assert.ok(!requirements.requiredActions.some(({ player, target, kind }) =>
+        kind === 'pass' && target === 'o5' || kind === 'shot' && player === 'o5'));
+      assert.ok(requirements.evidence.some((item) => item.messageId === 'direct-change' &&
+        item.quote === '1 号改传底角 3 号投三分' && item.value?.finish === 'three'));
+      return call('read_revision', selection);
+    },
+    call('check_tactic', { mode: 'replace_suffix', frames: [move, receive, release] })
+  ]), { session: base.session, selection });
+  assert.equal(patched.status, 'ready', JSON.stringify(patched.trace));
+  assert.deepEqual(patched.version.play.frames.slice(0, 2), base.version.play.frames.slice(0, 2));
+  assert.ok(patched.trace.checks.some(({ rule, frameId }) => rule === 'geometry.three-point-release' && frameId === 'release'));
+  const scoped = await run('direct-scope', '把开场换成全场，到这帧为止别动，1 号改传底角 3 号投三分。', model([
+    call('record_intent', intent(historical, offeredConflict, 'replace_suffix')),
+    ({ input: history }) => call('ask_coach', {
+      issueId: JSON.parse(history.at(-1).output).blocker.id, question: '要调整哪个范围？', choices: []
+    })
+  ]), { session: base.session, selection });
+  assert.equal(scoped.question?.kind, 'locked_scope');
+  assert.equal(scoped.question?.targetRequirements.court, 'full');
+  const uncertain = await run('direct-options', '到这帧为止别动，1 号改传底角 3 号投三分，或者 5 号接球上篮。', model([
+    call('record_intent', intent(historical, offeredConflict, 'replace_suffix')),
+    ({ input: history }) => call('ask_coach', {
+      issueId: JSON.parse(history.at(-1).output).blocker.id, question: '谁接球？', choices: []
+    })
+  ]), { session: base.session, selection });
+  assert.equal(uncertain.question?.field, 'receiver');
+});
+
 test('scope clarification exposes only supported operations and honors a free-text keep reply', async () => {
   const proposal = versioned();
   for (let index = 3; index < 7; index += 1) proposal.frames.push({
@@ -416,11 +487,11 @@ test('scope clarification exposes only supported operations and honors a free-te
   ]));
   assert.equal(base.status, 'ready');
   const selection = { versionId: base.version.id, frameId: base.version.play.frames[1].id };
-  const input = '到这帧为止别动，但把半场改成全场。';
+  const input = '我想把开场换成全场。到第三帧为止先锁定，传球和终结沿用这版。';
   const invented = ['保持半场', '保留前缀但把后段改为全场', '从开场重排'];
   const proposedIssue = { kind: 'locked_scope', field: 'court', detail: '可以切换后段的场型。', alternatives: invented };
   const question = await run('scope-question', input, model([
-    call('record_intent', intent([quote('scope-question', input, 'court', 'full')], [proposedIssue], 'replace_suffix')),
+    call('record_intent', intent([], [proposedIssue], 'replace_suffix')),
     ({ input: history }) => {
       const { blocker } = JSON.parse(history.at(-1).output);
       assert.equal(blocker.field, 'scope');
@@ -430,6 +501,18 @@ test('scope clarification exposes only supported operations and honors a free-te
   ]), { session: base.session, selection });
   assert.equal(question.status, 'awaiting_coach');
   assert.deepEqual(question.question.choices, ['从头重排一版', '保留前缀，只改后段']);
+  assert.equal(question.question.requirements.court, 'half');
+  assert.equal(question.question.targetRequirements.court, 'full');
+  const restarted = await run('scope-restart', '从头重排一版', model([
+    call('record_intent', intent([], [proposedIssue], 'replace_suffix')),
+    ({ input: history }) => {
+      assert.equal(JSON.parse(history.at(-1).output).requirements.court, 'full');
+      return call('check_tactic', { ...versioned(), court: 'full' });
+    }
+  ]), { session: question.session, questionId: question.question.id, selection });
+  assert.equal(restarted.status, 'ready', JSON.stringify(restarted.trace));
+  assert.equal(restarted.version.play.court, 'full');
+  assert.deepEqual(restarted.previous, base.version);
   const kept = await run('scope-keep', '保持半场，只调整锚点之后。', model([
     call('record_intent', intent([], [proposedIssue], 'replace_suffix')),
     call('read_revision', selection),
