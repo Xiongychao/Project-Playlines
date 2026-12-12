@@ -74,6 +74,69 @@ svg { display: block; }
 .review-button.is-active { color: var(--teal); background: var(--teal-soft); border-color: #d4e5de; }
 .top-new { font-size: 13px; }
 
+.page-navigation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.page-back, .page-home {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.page-back:hover, .page-home:hover { background: #ebece3; }
+.page-navigation :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.page-home, .page-mobile-tools { display: none; }
+body:has(.pl-present) .page-navigation,
+body:has(.pl-present) .page-mobile-tools,
+body:has(.pl-present) #masthead { display: none; }
+
+@media (max-width: 760px), (orientation: landscape) and (max-height: 520px) and (max-width: 950px) {
+  html:has(body.has-page-navigation), body.has-page-navigation { overflow: hidden; min-height: 0; }
+  body.has-page-navigation #masthead { display: none; }
+  .app-main.app-detail {
+    position: fixed;
+    inset: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    padding-block: 0;
+  }
+  .page-navigation {
+    flex: none;
+    min-height: 52px;
+    padding-top: env(safe-area-inset-top);
+    border-bottom: 1px solid var(--line);
+    background: var(--paper, #f5f4ef);
+  }
+  .page-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    margin-inline: -4px;
+    padding: 0 4px 24px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scroll-padding: 5px;
+  }
+  .page-home { display: inline-flex; margin-inline-start: auto; }
+  .page-mobile-tools { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+}
+
 .library-wrap, .review-wrap { max-width: 1264px; margin:0 auto; }
 .library-hero {
   position:relative; isolation:isolate; display:flex; align-items:center; min-height:248px; overflow:hidden;

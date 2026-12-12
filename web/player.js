@@ -320,15 +320,8 @@
     return Promise.resolve();
   }
 
-  PL.renderPlayer = function renderPlayer(root, route) {
-    const play = route.preview === '1' ? PL.getPreview() : PL.getPlay(route.id);
-    const preview = route.preview === '1';
-    if (!play) {
-      root.innerHTML = `<div class="pl-page"><h1>找不到这套战术</h1><button class="pl-button" type="button">返回战术库</button></div>`;
-      root.querySelector('button').onclick = () => PL.back();
-      return;
-    }
-
+  PL.renderPlayer = function renderPlayer(root, play, route) {
+    const preview = route.preview;
     const scenarios = play.scenarios || [];
     const isPersonal = play.side === 'personal' || !play.side;
     const source = caseDetails(play);
@@ -338,18 +331,22 @@
       ['all', '全部'], ['offense', '只看进攻线路'], ['defense', '只看防守线路'],
     ];
     const saved = loadSettings(play.id);
-    const requestedScenario = route.scenario ?? (preview || route.restart === '1' ? null : saved.scenario);
+    const settings = route.snapshot ?? saved;
+    const requestedTab = route.snapshot?.tab ?? route.tab;
+    const requestedScenario = route.snapshot
+      ? settings.scenario
+      : route.scenario ?? (preview || route.restart === '1' ? null : saved.scenario);
     const state = {
-      tab: isPersonal && !preview && Object.hasOwn(tabLabels, route.tab) ? route.tab : 'play',
+      tab: isPersonal && !preview && Object.hasOwn(tabLabels, requestedTab) ? requestedTab : 'play',
       scenario: scenarios.find((scenario) => scenario.id === requestedScenario)?.id ?? scenarios[0]?.id,
-      filter: isPersonal && optionsForFilter.some(([filter]) => filter === saved.filter) ? saved.filter : roleFilter,
-      step: steps.includes(saved.step) ? saved.step : 0.5,
-      mode: saved.mode === 'frames' ? 'frames' : 'time',
-      speed: [0.5, 1, 1.5].includes(saved.speed) ? saved.speed : 1,
+      filter: isPersonal && optionsForFilter.some(([filter]) => filter === settings.filter) ? settings.filter : roleFilter,
+      step: steps.includes(settings.step) ? settings.step : 0.5,
+      mode: settings.mode === 'frames' ? 'frames' : 'time',
+      speed: [0.5, 1, 1.5].includes(settings.speed) ? settings.speed : 1,
       t: 0,
       playing: false,
-      showBall: saved.showBall === true,
-      notes: saved.notes === true,
+      showBall: settings.showBall === true,
+      notes: settings.notes === true,
       present: false,
       modal: null,
       modalIndex: 0,
@@ -360,6 +357,7 @@
     let statusKey = '';
     let viewRoot, subhead;
     let nativePresentation = false;
+    let imageTrigger;
     const currentScenario = () => scenarios.find((scenario) => scenario.id === state.scenario);
 
     function populateFrames() {
@@ -369,16 +367,26 @@
     }
 
     populateFrames();
-    if (route.frameIndex != null && timing.times[Number(route.frameIndex)] != null) {
+    if (route.snapshot && Number.isFinite(settings.t)) {
+      state.t = Math.max(0, Math.min(timing.duration, settings.t));
+    } else if (route.frameIndex != null && timing.times[Number(route.frameIndex)] != null) {
       state.t = timing.times[Number(route.frameIndex)];
     } else if (!preview && route.restart !== '1' && (!route.scenario || route.scenario === saved.scenario)) {
       state.t = Number.isFinite(saved.t) ? Math.max(0, Math.min(timing.duration, saved.t)) : 0;
     }
 
+    function snapshot() {
+      const { tab, scenario, t, filter, step, mode, speed, showBall, notes } = state;
+      return { tab, scenario, t, filter, step, mode, speed, showBall, notes };
+    }
+
     function rememberPlayback() {
-      const { scenario, t, filter, step, mode, speed, showBall, notes } = state;
-      const position = preview ? { scenario: saved.scenario, t: saved.t } : { scenario, t };
-      saveSettings(play.id, { ...position, filter, step, mode, speed, showBall, notes });
+      const { tab, ...settings } = snapshot();
+      if (preview) {
+        const { scenario, t } = loadSettings(play.id);
+        Object.assign(settings, { scenario, t });
+      }
+      saveSettings(play.id, settings);
     }
 
     function courtOptions(filter = state.filter) {
@@ -420,18 +428,14 @@
       root.innerHTML = `<article class="pl-page${state.present ? ' pl-present' : ''}" style="--court-ratio: ${aspectRatio}" aria-label="战术播放器">
         <header class="pl-head">
           <div>
-            <nav class="pl-crumb" aria-label="面包屑">
-              <button type="button" data-command="back">${esc(preview ? '关键帧编辑器' : isPersonal ? '我的战术' : '教学库')}</button>
-              <span aria-hidden="true">/</span>
-              <span>${esc(preview ? '草稿预览' : sideLabel[play.side] || '正式战术')}</span>
-            </nav>
+            <div class="pl-crumb">${esc(preview ? '草稿预览' : sideLabel[play.side] || '正式战术')}</div>
             <h1>${esc(play.title || '未命名战术')}</h1>
             <p>${esc([play.category, areaLabel(play), '五对五', preview ? '草稿预览' : isPersonal ? '正式版本' : play.source].filter(Boolean).join(' · '))}</p>
             ${source ? '' : referenceLink(play.referenceUrl, play.referenceLabel)}
           </div>
           <div class="pl-head-actions">
             <div class="pl-actions-extra">
-              ${preview ? button('返回画板', 'back', { glyph: 'arrow-left' }) : isPersonal && play.id !== 'action-lab' ? button('继续编辑', 'edit', { glyph: 'edit' }) : !isPersonal ? button('复制到我的战术', 'copy', { glyph: 'copy' }) : ''}
+              ${!preview && isPersonal && play.id !== 'action-lab' ? button('继续编辑', 'edit', { glyph: 'edit' }) : !isPersonal ? button('复制到我的战术', 'copy', { glyph: 'copy' }) : ''}
               ${!isPersonal ? button('保存当前画面', 'export-current', { glyph: 'download' }) : ''}
             </div>
             <span data-ui="present-toggle"></span>
@@ -703,8 +707,10 @@
       return [`${play.title || '未命名战术'}${scenario ? ` · ${scenario}` : ''}`, openingText(), provenance, ...lines].filter(Boolean).join('\n\n');
     }
 
-    function openImage(index, groupMode = false) {
+    function openImage(index, groupMode = false, trigger) {
       const dialog = viewRoot.querySelector('dialog');
+      const focusCommand = dialog.open ? document.activeElement?.dataset.command : 'image-close';
+      if (!dialog.open) imageTrigger = trigger;
       state.modal = groupMode ? 'group' : 'single';
       state.modalIndex = index;
       const frame = frames[index];
@@ -725,6 +731,16 @@
         </div>
       </div>`;
       if (!dialog.open) dialog.showModal();
+      const control = [...dialog.querySelectorAll('button:not(:disabled)')].find((node) => node.dataset.command === focusCommand);
+      (control || dialog.querySelector('[data-command="image-close"]'))?.focus({ preventScroll: true });
+    }
+
+    function imageClosed(event) {
+      if (event.currentTarget.open) return;
+      const trigger = imageTrigger;
+      imageTrigger = null;
+      state.modal = null;
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
     }
 
     async function singleExport(frame, suffix, buttonNode) {
@@ -811,14 +827,9 @@
       if (!node || !root.contains(node)) return;
       const { command, value, index } = node.dataset;
       switch (command) {
-        case 'back':
-          if (preview) PL.returnEditor();
-          else if (isPersonal) PL.back('personal');
-          else PL.back('teaching', { side: play.side });
-          break;
-        case 'edit': PL.go('editor', { id: play.id }); break;
-        case 'copy': PL.copyLesson(play, state.scenario); break;
-        case 'related': PL.go('player', { id: play.related, restart: '1' }); break;
+        case 'edit': PL.go('editor', { id: play.id }, { trigger: node }); break;
+        case 'copy': PL.copyLesson(play, state.scenario, { trigger: node }); break;
+        case 'related': PL.go('player', { id: play.related, restart: '1' }, { trigger: node }); break;
         case 'present': togglePresentation(); break;
         case 'play': togglePlay(); break;
         case 'back-step': moveStep(-1); break;
@@ -870,8 +881,8 @@
           }
           if (timing.times[Number(index)] != null) seek(timing.times[Number(index)]);
           break;
-        case 'image-open': openImage(Number(index)); break;
-        case 'image-group': openImage(0, true); break;
+        case 'image-open': openImage(Number(index), false, node); break;
+        case 'image-group': openImage(0, true, node); break;
         case 'image-prev': openImage(Math.max(0, state.modalIndex - 1), state.modal === 'group'); break;
         case 'image-next': openImage(Math.min(frames.length - 1, state.modalIndex + 1), state.modal === 'group'); break;
         case 'image-close': viewRoot.querySelector('dialog').close(); break;
@@ -911,6 +922,8 @@
     }
 
     renderPage();
+    const lightbox = viewRoot.querySelector('dialog');
+    lightbox.addEventListener('close', imageClosed);
     root.addEventListener('click', click);
     root.addEventListener('input', input);
     root.addEventListener('change', change);
@@ -918,10 +931,13 @@
     document.addEventListener('fullscreenchange', fullscreenChanged);
     window.addEventListener('pagehide', rememberPlayback);
 
-    return () => {
+    function dispose() {
       rememberPlayback();
       stop();
       state.present = false;
+      lightbox.removeEventListener('close', imageClosed);
+      if (lightbox.open) lightbox.close();
+      imageTrigger = null;
       root.removeEventListener('click', click);
       root.removeEventListener('input', input);
       root.removeEventListener('change', change);
@@ -929,6 +945,8 @@
       document.removeEventListener('fullscreenchange', fullscreenChanged);
       window.removeEventListener('pagehide', rememberPlayback);
       void exitNativePresentation();
-    };
+    }
+
+    PL.pageLifecycle({ snapshot, refresh: rememberPlayback, dispose });
   };
 })();

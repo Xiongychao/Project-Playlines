@@ -3,7 +3,7 @@
   const storageKey = 'playlines-creator-v1';
   const examplePrompt = '从半场五对五开始。进攻 4 号给持球 1 号上提掩护，1 号从持球侧借过，读到空位后把球交给顺下到禁区的 4 号。';
   const special = { '<': '\\u003c', '>': '\\u003e', '&': '\\u0026', '\u2028': '\\u2028', '\u2029': '\\u2029' };
-  let state = load();
+  let latest = load();
   let sourceTemplate;
 
   function load() {
@@ -14,7 +14,8 @@
     return { prompt: '', result: null };
   }
 
-  function save() {
+  function save(state) {
+    latest = state;
     try {
       localStorage.setItem(storageKey, JSON.stringify(state));
       return true;
@@ -42,7 +43,8 @@
     setTimeout(() => URL.revokeObjectURL(url), 15_000);
   }
 
-  PL.renderGenerator = (host) => {
+  PL.renderGenerator = (host, { snapshot, reload = false } = {}) => {
+    const state = PL.clone(reload ? latest : snapshot ?? latest);
     host.innerHTML = `<div class="creator-wrap">
       <header class="creator-head"><h1>AI 生成战术</h1><p>描述开场、跑位和终结方式，生成一份可播放、逐帧查看的五对五战术应用。</p></header>
       <div class="creator-grid">
@@ -64,7 +66,8 @@
     const resultPanel = host.querySelector('.creator-result');
     const submit = host.querySelector('[data-generate]');
     const example = host.querySelector('[data-example]');
-    let active;
+    let active = null;
+    let pendingLeave = null;
     let disposed = false;
     let renderSequence = 0;
     idea.value = state.prompt;
@@ -89,15 +92,15 @@
           <button type="button" class="btn" data-open>在画板中编辑</button></div>
         <iframe title="战术应用预览" sandbox="allow-scripts"></iframe>`;
       const exportButton = resultPanel.querySelector('[data-export]');
-      resultPanel.querySelector('[data-open]').addEventListener('click', () => {
+      resultPanel.querySelector('[data-open]').addEventListener('click', ({ currentTarget }) => {
         const id = result.draftId || PL.newId();
         try {
           if (!result.draftId || (!PL.hasDraft(id) && !PL.getPlay(id))) {
             PL.saveDraft({ ...PL.clone(play), id, generation: { prompt, source } });
             result.draftId = id;
-            save();
+            save(state);
           }
-          PL.go('editor', { id });
+          PL.go('editor', { id }, { trigger: currentTarget });
         } catch {
           report('浏览器暂时无法保存到画板，你仍可下载 HTML。', true);
         }
@@ -115,7 +118,7 @@
 
     idea.addEventListener('input', () => {
       state.prompt = idea.value;
-      if (!save()) report('浏览器存储不可用，刷新可能会丢失当前需求。', true);
+      if (!save(state)) report('浏览器存储不可用，刷新可能会丢失当前需求。', true);
     });
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -123,7 +126,7 @@
       if (!prompt) return report('请先输入战术需求。', true);
       if (active) return;
       state.prompt = idea.value;
-      save();
+      save(state);
       const request = new AbortController();
       active = request;
       submit.disabled = true;
@@ -138,34 +141,75 @@
         if (!response.ok || data.source !== 'ai' || !data.play) {
           throw new Error(data.error || '没有收到可播放的战术。');
         }
-        if (disposed) return;
+        if (disposed || active !== request) return;
         state.result = { prompt, play: data.play, source: data.source };
-        const stored = save();
+        const stored = save(state);
         report(stored ? '需求与结果已存入当前浏览器。' : '生成已完成，浏览器存储失败。请下载 HTML。', !stored);
-        await renderResult();
+        void renderResult();
       } catch (error) {
-        if (!disposed) report(error instanceof TypeError ? '暂时无法连接生成服务。你可以打开离线示例。' : error.message, true);
+        if (!disposed && active === request) report(error instanceof TypeError ? '暂时无法连接生成服务。你可以打开离线示例。' : error.message, true);
       } finally {
-        active = null;
-        submit.disabled = false;
-        example.disabled = false;
+        if (active === request) {
+          active = null;
+          submit.disabled = false;
+          example.disabled = false;
+        }
       }
     });
     example.addEventListener('click', () => {
       const lecture = PL.teaching.find((play) => play.id === 'roll');
       if (!lecture) return report('离线示例暂时无法读取。', true);
-      const play = PL.clone(lecture);
-      Object.assign(play, { side: 'personal', title: '示例 · 高位挡拆顺下' });
-      state.result = { prompt: examplePrompt, play, source: 'example' };
-      const stored = save();
+      if (state.result?.source !== 'example' || state.result.play?.id !== lecture.id) {
+        const play = PL.clone(lecture);
+        Object.assign(play, { side: 'personal', title: '示例 · 高位挡拆顺下' });
+        state.result = { prompt: examplePrompt, play, source: 'example' };
+      }
+      const stored = save(state);
       report(stored ? '已打开预制示例。' : '已打开预制示例，当前浏览器无法保存。', !stored);
       renderResult();
     });
+    function abortRequest() {
+      const request = active;
+      active = null;
+      request?.abort();
+    }
+
+    function leave(proceed, cancel) {
+      if (!active) return proceed();
+      if (pendingLeave) return false;
+      const dialog = PL.modal({
+        title: '战术仍在生成',
+        body: '<p>离开会停止本次生成。已输入的需求和上一份结果会保留。</p>',
+        actions: '<button type="button" class="btn" data-keep-generating autofocus>继续等待</button><button type="button" class="btn primary" data-stop-generating>停止生成并离开</button>',
+      });
+      pendingLeave = dialog;
+      const keepWaiting = () => {
+        if (pendingLeave !== dialog) return;
+        pendingLeave = null;
+        cancel();
+        if (dialog.open) dialog.close();
+      };
+      dialog.addEventListener('close', keepWaiting, { once: true });
+      dialog.querySelector('[data-keep-generating]').addEventListener('click', keepWaiting);
+      dialog.querySelector('[data-stop-generating]').addEventListener('click', () => {
+        pendingLeave = null;
+        dialog.close();
+        abortRequest();
+        proceed();
+      });
+      return false;
+    }
+
+    function dispose() {
+      disposed = true;
+      const dialog = pendingLeave;
+      pendingLeave = null;
+      if (dialog?.open) dialog.close();
+      abortRequest();
+    }
+
     if (state.result) report('已恢复当前浏览器中的最近结果。');
     renderResult();
-    return () => {
-      disposed = true;
-      active?.abort();
-    };
+    PL.pageLifecycle({ snapshot: () => PL.clone(state), leave, dispose });
   };
 })();

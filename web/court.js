@@ -913,15 +913,17 @@
     { group:'defense', title:'抢篮板', code:'回弹曲线与收球点', note:'球从篮筐回弹到收球落点。防守 5 号获得球权，亮环随之转移。', frame:lateClock[4] }
   ];
 
-  PL.renderLegend = (root, route = {}) => {
+  PL.renderLegend = (root, { snapshot, labHref } = {}) => {
     const groups = [
       {id:'all',label:'全部标识'}, {id:'court',label:'站位与状态'},
       {id:'offense',label:'进攻动作'}, {id:'defense',label:'防守动作'}
     ];
-    const lab = typeof route.labHref === 'string' ? route.labHref : '#player?id=action-lab';
+    const lab = typeof labHref === 'string' ? labHref : '#player?id=action-lab';
+    let category = groups.some(group => group.id === snapshot?.category) ? snapshot.category : 'all';
+    let selected = Number.isInteger(snapshot?.selected) && gallery[snapshot.selected] ? snapshot.selected : null;
     root.innerHTML = `<section class="court-legend" aria-labelledby="court-legend-title">
       <header class="court-legend-heading">
-        <div><a href="#review" data-route="review" class="court-legend-meta">评审目录</a><h1 id="court-legend-title">场上标识</h1>
+        <div><h1 id="court-legend-title">场上标识</h1>
           <p>从十人站位、路线和球权读懂战术。点开任一图示可以放大查看。</p></div>
         <a class="court-legend-lab" href="${html(lab)}" data-route="player">打开动作练习 ${PL.icon?.('play',16) || ''}</a>
       </header>
@@ -933,7 +935,7 @@
         <span class="court-legend-strip-note">动作说明、时间与讲解均在球场外</span>
       </div>
       <div class="court-legend-filters" role="group" aria-label="筛选战术标识">
-        ${groups.map(({id,label}) => `<button type="button" data-legend-filter="${id}" aria-pressed="${id === 'all'}">${label}</button>`).join('')}
+        ${groups.map(({id,label}) => `<button type="button" data-legend-filter="${id}" aria-pressed="${id === category}">${label}</button>`).join('')}
       </div>
       <div class="court-legend-results"></div>
       <dialog class="court-legend-dialog" aria-labelledby="court-dialog-title">
@@ -945,12 +947,11 @@
     </section>`;
     const section = root.querySelector('.court-legend');
     const dialog = section.querySelector('dialog');
-    let selected = null;
     let trigger = null;
 
-    function draw(filter = 'all') {
+    function draw() {
       const results = section.querySelector('.court-legend-results');
-      results.innerHTML = groups.slice(1).filter(group => filter === 'all' || group.id === filter).map(group => `
+      results.innerHTML = groups.slice(1).filter(group => category === 'all' || group.id === category).map(group => `
         <section class="court-legend-group" aria-label="${group.label}">
           <h2>${group.label}</h2>
           <div class="court-legend-grid">
@@ -968,17 +969,19 @@
       const filter = event.target.closest('[data-legend-filter]');
       const card = event.target.closest('[data-legend-item]');
       if (filter) {
+        category = filter.dataset.legendFilter;
         section.querySelectorAll('[data-legend-filter]').forEach(button =>
           button.setAttribute('aria-pressed', String(button === filter)));
-        draw(filter.dataset.legendFilter);
+        draw();
       }
       if (card) {
         trigger = card;
-        selected = gallery[Number(card.dataset.legendItem)];
-        dialog.querySelector('[data-legend-code]').textContent = selected.code;
-        dialog.querySelector('h2').textContent = selected.title;
-        dialog.querySelector('[data-legend-note]').textContent = selected.note;
-        dialog.querySelector('.court-legend-large').innerHTML = PL.court(selected.frame, selected.opts);
+        selected = Number(card.dataset.legendItem);
+        const item = gallery[selected];
+        dialog.querySelector('[data-legend-code]').textContent = item.code;
+        dialog.querySelector('h2').textContent = item.title;
+        dialog.querySelector('[data-legend-note]').textContent = item.note;
+        dialog.querySelector('.court-legend-large').innerHTML = PL.court(item.frame, item.opts);
         dialog.querySelector('[data-legend-save]').textContent = '保存 PNG';
         dialog.showModal();
       }
@@ -990,9 +993,10 @@
     dialog.addEventListener('close', () => trigger?.focus());
     dialog.querySelector('[data-legend-save]').addEventListener('click', async event => {
       const button = event.currentTarget;
+      const item = gallery[selected];
       button.disabled = true;
       try {
-        await PL.downloadCourt(selected.frame, selected.opts, `Playlines-${selected.title}.png`);
+        await PL.downloadCourt(item.frame, item.opts, `Playlines-${item.title}.png`);
         button.textContent = '已下载 PNG';
       } catch {
         button.textContent = '重试保存';
@@ -1001,5 +1005,12 @@
       }
     });
     draw();
+    PL.pageLifecycle({
+      snapshot: () => ({category, selected}),
+      dispose() {
+        trigger = null;
+        if (dialog.open) dialog.close();
+      }
+    });
   };
 })();

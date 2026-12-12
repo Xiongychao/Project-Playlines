@@ -5,11 +5,10 @@
   const overlay = document.getElementById('overlay');
   const clone = x => x == null ? x : JSON.parse(JSON.stringify(x));
   const storageKey = 'playlines-v1';
-  const listPrefs = {
-    personal: { q: '', category: '', tag: '', status: '', scroll: 0 },
-    teaching: { q: '', category: '', tag: '', source: '', side: 'offense', scroll: 0 }
+  const listDefaults = {
+    personal: { q: '', category: '', tag: '', status: '' },
+    teaching: { q: '', category: '', tag: '', source: '', side: 'offense' }
   };
-  const appliedTeachingRoutes = new Set();
   const categories = ['挡拆', '半场进攻', '个人攻防', '边线球与底线球', '人盯人防守', '区域防守', '其他'];
   const teachingSources = ['基础示范', 'NBA 案例', 'WNBA 案例', 'CBA 案例', 'FIBA 案例'];
   const icons = {
@@ -92,7 +91,7 @@
       row = {id: play.id, formal: null, draft: null};
       records.push(row);
     }
-    row.date = Date.now();
+    row.date = Math.max(Date.now(),(Number(row.date) || 0) + 1);
     row.draft = formal ? null : clone(play);
     if (formal) row.formal = clone(play);
     putRecords(records);
@@ -102,6 +101,7 @@
     const row = loadRecords().find(r => r.id === id);
     return clone(row?.draft || row?.formal);
   };
+  PL.draftVersion = id => loadRecords().find(record => record.id === id)?.date ?? null;
   PL.hasDraft = id => loadRecords().some(record => record.id === id && !!record.draft);
   PL.getPlay = id => clone((PL.teaching || []).find(p => p.id === id) ||
     (PL.actionLab?.id === id ? PL.actionLab : null) ||
@@ -109,24 +109,13 @@
   PL.saveDraft = play => writePlay(play, false);
   PL.saveFormal = play => writePlay(play, true);
 
-  let preview;
-  let editorResume;
   PL.preview = (play, opts = {}) => {
-    preview = clone(play);
-    editorResume = { resumePlay: clone(play), editorState: opts.editorState };
-    PL.go('player', {id:play.id, preview:'1', frameIndex:opts.frameIndex, scenario:opts.scenario});
+    PL.go('player', {id:play.id, preview:'1', frameIndex:opts.frameIndex, scenario:opts.scenario},
+      {preview:clone(play), trigger:opts.trigger});
   };
-  PL.getPreview = () => clone(preview);
-  PL.returnEditor = () => {
-    if (!preview) return PL.go('personal');
-    const id = preview.id;
-    const original = history.state?.plFrom || lastRoute?.plFrom;
-    const parent = original?.view === 'editor' ? original : {view:'editor'};
-    resumeOnRender = true;
-    if (original?.view === 'editor' && original.id === id) history.back();
-    else PL.go('editor', {...parent, id});
-  };
-  PL.copyLesson = (play, scenario) => {
+  PL.getPreview = () => clone(previews.get(current?.key));
+  PL.returnEditor = () => PL.back();
+  PL.copyLesson = (play, scenario, options) => {
     const selected = play.scenarios?.find(s => s.id === scenario);
     const frames = clone(selected?.frames || play.frames).map(({ motionActions = [], actions = [], ...frame }) => {
       const shown = new Set(actions.map(action => `${action.kind}:${action.player}`));
@@ -145,7 +134,7 @@
     try {
       PL.saveDraft(draft);
       PL.toast('已复制到我的战术');
-      PL.go('editor', {id:draft.id});
+      PL.go('editor', {id:draft.id}, options);
     } catch {
       PL.toast('无法写入浏览器存储，复制未完成');
     }
@@ -172,41 +161,230 @@
   };
 
   const validViews = new Set(['personal','teaching','player','editor','legend','generate']);
-  let lastRoute;
-  let cleanup;
-  let resumeOnRender = false;
+  const navStorageKey = 'playlines-navigation-v1';
+  const spaceKey = 'playlinesNavigation';
+  const previews = new Map();
+  let navigation;
+  let current;
+  let lifecycle;
+  let intent;
+  let traversal;
   let activeModal;
-  let renderedHash;
-  function readRoute() {
-    const [name, ...query] = location.hash.slice(1).split('?');
-    const params = Object.fromEntries(new URLSearchParams(query.join('?')));
+
+  function readRoute(hash = location.hash) {
+    const [name, ...query] = hash.slice(1).split('?');
+    const search = new URLSearchParams(query.join('?'));
+    const params = Object.fromEntries(search);
     delete params.state;
     delete params.fixture;
-    return {...params, view:validViews.has(name)?name:'personal'};
+    const view = !name ? 'personal' : validViews.has(name) ? name : 'missing';
+    return {...params, view};
   }
 
-  function rememberPosition() {
-    if (lastRoute && listPrefs[lastRoute.view]) listPrefs[lastRoute.view].scroll = window.scrollY;
-  }
-
-  PL.go = (view, params = {}) => {
-    rememberPosition();
-    const next = PL.href(view, params);
-    if (next !== location.hash) {
-      const prev = lastRoute ? {...lastRoute} : null;
-      if (prev) delete prev.plFrom;
-      history.pushState({playlines:true,plFrom:prev}, '', next);
+  function newEntry(hash, index, from = null) {
+    const route = readRoute(hash);
+    if (route.view === 'editor' && (route.id === undefined || route.id === 'new')) {
+      route.id = PL.newId();
+      route.creating = true;
+      hash = PL.href('editor', {id:route.id});
     }
-    render();
-  };
-  PL.back = (fallback='personal', params={}) => {
-    if (history.state?.plFrom) history.back();
-    else PL.go(fallback, params);
+    const entry = {key:PL.newId(), index, hash, route, from};
+    navigation.entries[entry.key] = entry;
+    return entry;
+  }
+
+  function setAddress(entry, method = 'replaceState') {
+    const marker = {session:navigation.session, key:entry.key};
+    const url = entry.hash || location.pathname + location.search;
+    history[method]({[spaceKey]:marker}, '', url);
+  }
+
+  function entryAtAddress() {
+    const marker = history.state?.[spaceKey];
+    const entry = marker?.session === navigation.session && navigation.entries[marker.key];
+    return entry?.hash === location.hash ? entry : null;
+  }
+
+  function remember() {
+    try { sessionStorage.setItem(navStorageKey, JSON.stringify(navigation)); } catch {}
+  }
+
+  function matchTrigger(node) {
+    if (!(node instanceof HTMLElement) || !node.isConnected) return '';
+    for (const attr of ['data-menu','data-ed','data-command','data-legend-item','data-nav-home']) {
+      if (!node.hasAttribute(attr)) continue;
+      const value = node.getAttribute(attr);
+      const context = node.getAttribute('data-value');
+      return `[${attr}="${CSS.escape(value)}"]${context == null ? '' : `[data-value="${CSS.escape(context)}"]`}`;
+    }
+    const href = node.getAttribute('href');
+    if (!href?.startsWith('#')) return '';
+    const kind = ['card-open','court-legend-lab','top-new','brand','hero-btn','inline-link'].find(name => node.classList.contains(name));
+    return `${kind ? '.'+kind : 'a'}[href="${CSS.escape(href)}"]`;
+  }
+
+  function capture(trigger) {
+    if (!current) return;
+    const node = trigger || document.activeElement;
+    const selector = matchTrigger(node);
+    const former = current.position;
+    const scroller = pageScroller();
+    current.position = {x:scroller.scrollLeft, y:scroller.scrollTop, width:innerWidth, height:innerHeight,
+      anchor:selector || former?.anchor || '', offset:selector ? node.getBoundingClientRect().top : former?.offset};
+    const snapshot = lifecycle?.snapshot?.();
+    if (snapshot !== undefined) current.snapshot = snapshot;
+    if (current.snapshot?.prefs) navigation.latestLists[current.route.view] = current.snapshot.prefs;
+    remember();
+  }
+
+  function requestNavigation(run, bypass = false) {
+    if (intent || traversal) return false;
+    const request = {};
+    intent = request;
+    const cancel = () => { if (intent === request) intent = null; };
+    const proceed = () => {
+      if (intent !== request) return;
+      intent = null;
+      run();
+    };
+    if (!bypass && lifecycle?.leave) lifecycle.leave(proceed, cancel);
+    else proceed();
+    return true;
+  }
+
+  function moveHistory(delta, target, done) {
+    traversal = {target, done};
+    history.go(delta);
+  }
+
+  function jumpTo(entry, {replace = false, trigger, savedId, top = false, preview} = {}) {
+    capture(trigger);
+    if (!replace) {
+      for (const candidate of Object.values(navigation.entries)) {
+        if (candidate === entry || candidate.index <= current.index) continue;
+        previews.delete(candidate.key);
+        delete navigation.entries[candidate.key];
+      }
+    } else {
+      previews.delete(current.key);
+      delete navigation.entries[current.key];
+    }
+    if (savedId) entry.savedId = savedId;
+    if (preview) previews.set(entry.key, preview);
+    setAddress(entry, replace ? 'replaceState' : 'pushState');
+    render(entry, {top});
+  }
+
+  function routeExists(entry) {
+    if (!entry) return false;
+    const route = entry.route;
+    if (route.view === 'editor') {
+      return !!PL.getDraft(route.id) || !!(route.creating && (!entry.snapshot?.draftStarted || entry.snapshot.draftPending));
+    }
+    if (route.view === 'player') return route.preview ? previews.get(entry.key)?.id === route.id : !!PL.getPlay(route.id);
+    return route.view !== 'missing';
+  }
+
+  function parentLabel(entry, source) {
+    const view = source.route.view;
+    if (view === 'personal') return '返回我的战术';
+    if (view === 'teaching') return '返回教学库';
+    if (view === 'legend') return '返回场上标识';
+    if (view === 'generate') return '返回 AI 生成';
+    if (view === 'editor') return '返回画板';
+    if (view === 'player' && entry.route.view === 'player' && !entry.route.preview) return '返回上一战术';
+    return PL.getPlay(source.route.id)?.side === 'personal' && source.route.id !== 'action-lab' ? '返回战术回放' : '返回教学回放';
+  }
+
+  function backTarget(entry) {
+    const {route} = entry;
+    const source = navigation.entries[entry.from];
+    const play = route.view === 'player' && !route.preview ? PL.getPlay(route.id) : null;
+    const previewValid = !route.preview || previews.get(entry.key)?.id === route.id || !!PL.getDraft(route.id);
+    if (previewValid && routeExists(source) && source.index === entry.index - 1 &&
+        (!route.preview || (source.route.view === 'editor' && source.route.id === route.id))) {
+      return {entry:source, label:parentLabel(entry,source)};
+    }
+    if (route.preview && route.view === 'player') {
+      return PL.getDraft(route.id) ? {hash:PL.href('editor',{id:route.id}),label:'返回画板'} : null;
+    }
+    if (route.view === 'legend' || (play && (play.side !== 'personal' || play.id === 'action-lab'))) {
+      return {hash:PL.href('teaching',{side:play?.side === 'defense' ? 'defense' : 'offense'}),label:'返回教学库'};
+    }
+    if ((route.view === 'editor' && routeExists(entry)) || play) return {hash:'#personal',label:'返回我的战术'};
+    return null;
+  }
+
+  PL.pageLifecycle = methods => { lifecycle = methods; };
+
+  PL.go = (view, params = {}, options = {}) => {
+    const hash = PL.href(view, params);
+    const save = options.savedId || (view === 'personal' && params.saved);
+    const same = hash === current.hash || (view === 'personal' && current.route.view === 'personal');
+    if (same && !options.refresh && !save) {
+      if (view === 'personal') window.scrollTo(0,0);
+      return;
+    }
+    requestNavigation(() => {
+      if (same && !save) {
+        capture();
+        render(current, {top:view === 'personal'});
+        return;
+      }
+      const entry = newEntry(save ? '#personal' : hash, current.index + 1, current.key);
+      jumpTo(entry, {...options, savedId:save, top:view === 'personal'});
+    }, options.bypass);
   };
 
-  PL.modal = ({title,body,actions='',className=''}) => {
+  PL.back = trigger => {
+    const target = backTarget(current) || {hash:'#personal'};
+    requestNavigation(() => {
+      if (target.entry) {
+        capture(trigger);
+        moveHistory(-1, target.entry, () => render(target.entry));
+      } else {
+        jumpTo(newEntry(target.hash,current.index), {replace:true, trigger, top:target.hash === '#personal'});
+      }
+    });
+  };
+
+  function handleHistory() {
+    const known = entryAtAddress();
+    if (traversal) {
+      if (known?.key !== traversal.target.key) return;
+      const {done} = traversal;
+      traversal = null;
+      done();
+      return;
+    }
+    if (known?.key === current.key) return;
+    const source = current;
+    const target = known || newEntry(location.hash, source.index + 1);
+    const delta = target.index - source.index;
+    if (!known) setAddress(target);
+    capture();
+    let checking = true;
+    let accepted = false;
+    let restored = false;
+    const proceed = () => {
+      accepted = true;
+      if (!checking && restored) moveHistory(delta, target, () => render(target));
+    };
+    requestNavigation(proceed);
+    checking = false;
+    if (accepted || !delta) {
+      if (accepted) render(target);
+      return;
+    }
+    moveHistory(-delta, source, () => {
+      restored = true;
+      if (accepted) moveHistory(delta, target, () => render(target));
+    });
+  }
+
+  PL.modal = ({title,body,actions='',className='',trigger}) => {
     PL.closeModal();
-    const previous = document.activeElement;
+    const previous = trigger || document.activeElement;
     const dialog = document.createElement('dialog');
     dialog.className = 'ui-dialog '+className;
     dialog.innerHTML = `<div class="dialog-head"><h2 id="modal-title">${e(title)}</h2><button class="icon-btn" type="button" data-close-dialog aria-label="关闭">${i('close')}</button></div>
@@ -237,14 +415,14 @@
 
   const logo = `<span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M6 12.5h11.5a4.4 4.4 0 0 1 0 8.8H13M13 26.5V12.5M19 7h7v7" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/><path d="m19 14 7-7" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/></svg></span>`;
   function header(route) {
-    const player = route.view === 'player' && (route.preview ? preview : PL.getPlay(route.id));
-    const active = route.view === 'teaching' || route.view === 'legend' || (player?.side && player.side !== 'personal') ? 'teaching' :
+    const player = route.view === 'player' && (route.preview ? PL.getPreview() : PL.getPlay(route.id));
+    const active = route.view === 'teaching' || route.view === 'legend' || (player && (player.side !== 'personal' || player.id === 'action-lab')) ? 'teaching' :
       route.view === 'generate' ? 'generate' : 'personal';
     masthead.innerHTML = `<div class="topbar"><div class="topbar-inner">
-      <a class="brand" href="#personal" data-route="personal" aria-label="Playlines 我的战术">${logo}<span>Playlines<span class="brand-period">.</span></span></a>
+      <a class="brand" href="#personal" data-route="personal" aria-label="Playlines 首页">${logo}<span>Playlines<span class="brand-period">.</span></span></a>
       <nav class="main-nav" aria-label="工作区">
-        <a class="${active==='personal'?'active':''}" href="#personal" data-route="personal"${active==='personal'?' aria-current="page"':''}>我的战术</a>
-        <a class="${active==='teaching'?'active':''}" href="#teaching" data-route="teaching"${active==='teaching'?' aria-current="page"':''}>教学库</a>
+        <a class="${active==='personal'?'active':''}" href="#personal" data-route="personal" data-nav-home${route.view==='personal'?' aria-current="page"':''}>首页</a>
+        <a class="${active==='teaching'?'active':''}" href="#teaching" data-route="teaching"${route.view==='teaching'?' aria-current="page"':''}>教学库</a>
       </nav>
       <div class="top-actions">
         <a class="btn creator-button ${active==='generate'?'is-active':''}" data-route="generate" href="#generate" aria-label="AI 生成" title="AI 生成">${i('sparkles',16)}<span>AI 生成</span></a>
@@ -253,39 +431,85 @@
     </div></div>`;
   }
 
-  function render() {
-    cleanup?.();
-    cleanup = null;
+  function detailNavigation(entry) {
+    const target = backTarget(entry);
+    const {view} = entry.route;
+    const alias = view === 'player' ? ' data-command="back"' : view === 'editor' ? ' data-ed="back"' : '';
+    return `<nav class="page-navigation" aria-label="页面导航">${target ?
+      `<button type="button" class="page-back" data-nav-back${alias}>${i('arrow-left',17)}<span>${e(target.label)}</span></button>` : ''}
+      <a class="page-home" data-nav-home data-route="personal" href="#personal">首页</a></nav>`;
+  }
+
+  function pageScroller() {
+    const details = root.querySelector('.page-scroll');
+    return details && getComputedStyle(details).overflowY === 'auto' ? details : document.scrollingElement;
+  }
+
+  function restorePosition(entry, top) {
+    const remembered = top ? null : entry.position;
+    const anchor = remembered?.anchor && [...document.querySelectorAll(remembered.anchor)].find(node => node.getClientRects().length);
+    const rotated = remembered && (remembered.width !== innerWidth || remembered.height !== innerHeight);
+    const scroller = pageScroller();
+    // Safari can retain the list's document offset when its toolbar changes size.
+    if (scroller !== document.scrollingElement) window.scrollTo(0,0);
+    const limit = Math.max(0,scroller.scrollHeight - scroller.clientHeight);
+    let y = remembered?.y || 0;
+    if (rotated && anchor && Number.isFinite(remembered.offset)) {
+      const headerHeight = root.querySelector('.page-navigation')?.offsetHeight || 0;
+      const offset = Math.max(headerHeight + 6,Math.min(remembered.offset,innerHeight - Math.min(anchor.offsetHeight,80)));
+      y = scroller.scrollTop + anchor.getBoundingClientRect().top - offset;
+    }
+    const fallback = root.querySelector('.library-heading h2') || root.querySelector('h1');
+    scroller.scrollTo(remembered?.x || 0,Math.min(limit,Math.max(0,y)));
+    if (remembered?.anchor && (anchor || fallback)) {
+      const focus = anchor || fallback;
+      if (!anchor) focus.tabIndex = -1;
+      focus.focus({preventScroll:true});
+    }
+  }
+
+  function render(entry, {top = false, reload = false} = {}) {
+    lifecycle?.dispose?.();
+    lifecycle = null;
     PL.closeModal();
-    const route = readRoute();
-    if (route.view === 'editor' && (!route.id || route.id === 'new')) {
-      route.id = PL.newId();
-      history.replaceState(history.state, '', PL.href('editor',route));
-    }
-    route.plFrom = history.state?.plFrom;
-    if (route.view === 'editor' && (resumeOnRender || (lastRoute?.preview === '1' && route.id === preview?.id))) {
-      Object.assign(route, editorResume);
-      resumeOnRender = false;
-    }
-    lastRoute = route;
+    current = entry;
+    const {route, snapshot} = entry;
     header(route);
-    root.className = `app-main view-${route.view}`;
-    root.innerHTML = '';
-    switch(route.view) {
+    const details = !['personal','teaching','generate'].includes(route.view);
+    document.body.classList.toggle('has-page-navigation',details);
+    root.className = `app-main view-${route.view}${details ? ' app-detail' : ''}`;
+    const mobileNew = (route.view === 'legend' || (route.view === 'player' && !route.preview)) && routeExists(entry)
+      ? '<div class="page-mobile-tools"><a class="btn" data-route="editor" href="#editor?id=new">新建战术</a></div>' : '';
+    root.innerHTML = details ? `${detailNavigation(entry)}<div class="page-scroll"><div class="page-content"></div>${mobileNew}</div>` : '';
+    const surface = details ? root.querySelector('.page-content') : root;
+    let dispose;
+    switch (route.view) {
       case 'personal':
-      case 'teaching': renderLibrary(root, route); break;
-      case 'generate': cleanup = PL.renderGenerator?.(root); break;
-      case 'legend': cleanup = PL.renderLegend?.(root,route); break;
-      case 'editor': cleanup = PL.renderEditor?.(root,route); break;
-      case 'player': cleanup = PL.renderPlayer?.(root,route); break;
+      case 'teaching': renderLibrary(surface, entry); break;
+      case 'generate': dispose = PL.renderGenerator?.(surface,{snapshot,reload}); break;
+      case 'legend': dispose = PL.renderLegend?.(surface,{snapshot}); break;
+      case 'editor':
+        if (routeExists(entry)) dispose = PL.renderEditor?.(surface,{...route,snapshot,reload});
+        break;
+      case 'player': {
+        const play = route.preview ? PL.getPreview() : PL.getPlay(route.id);
+        if (play?.id === route.id) dispose = PL.renderPlayer?.(surface,play,{...route,snapshot,preview:!!route.preview});
+        break;
+      }
     }
-    if (!root.innerHTML.trim()) {
-      root.innerHTML = '<section class="not-found"><h1>未找到此战术</h1><a href="#personal" data-route="personal" class="btn primary">返回我的战术</a></section>';
+    if (typeof dispose === 'function' && !lifecycle?.dispose) lifecycle = {...lifecycle,dispose};
+    if (!surface.innerHTML.trim()) {
+      const message = route.view === 'missing' ? '找不到页面' : route.preview ? '草稿预览已结束' : '找不到这套战术';
+      surface.innerHTML = `<section class="not-found"><h1>${message}</h1></section>`;
     }
-    if (typeof cleanup !== 'function') cleanup = null;
-    const prefs = listPrefs[route.view];
-    window.scrollTo(0, prefs && !route.state ? prefs.scroll : 0);
-    renderedHash = location.hash;
+    restorePosition(entry,top);
+    if (entry.savedId) {
+      const saved = root.querySelector(`.card-open[href="${CSS.escape(PL.href('player',{id:entry.savedId}))}"]`);
+      saved?.scrollIntoView({block:'nearest'});
+      saved?.focus({preventScroll:true});
+      delete entry.savedId;
+    }
+    remember();
   }
 
   function labelOption(value, text, current) {
@@ -341,22 +565,12 @@
     </section>`;
   }
 
-  function renderLibrary(container, route) {
+  function renderLibrary(container, entry) {
+    const {route} = entry;
     const teaching = route.view === 'teaching';
-    const prefs = listPrefs[route.view];
-    if (teaching) {
-      const entryKey = history.state?.plTeachingKey || PL.newId();
-      if (!appliedTeachingRoutes.has(entryKey)) {
-        if (['offense','defense'].includes(route.side)) prefs.side = route.side;
-        appliedTeachingRoutes.add(entryKey);
-        history.replaceState({...history.state,plTeachingKey:entryKey},'');
-      }
-    }
-    if (route.saved) {
-      Object.assign(prefs,{q:'',category:'',tag:'',status:'',scroll:0});
-      delete route.saved;
-      history.replaceState(history.state,'',PL.href('personal'));
-    }
+    const explicitSide = teaching && ['offense','defense'].includes(route.side);
+    const prefs = {...listDefaults[route.view],...(entry.snapshot?.prefs ?? (explicitSide ? {side:route.side} : navigation.latestLists[route.view]))};
+    if (entry.savedId || route.saved) Object.assign(prefs,listDefaults.personal);
     const records = loadRecords().slice().sort((a,b)=>(b.date||0)-(a.date||0));
     const entries = teaching ? (PL.teaching || []).map(play=>({play,record:null})) :
       records.map(record=>({play:record.formal || record.draft,record})).filter(x=>x.play);
@@ -490,7 +704,7 @@
         const action = e.target.closest('[data-action]')?.dataset.action;
         if (!action) return;
         closeMenu();
-        manageRecord(action,id);
+        manageRecord(action,id,button);
       });
     });
 
@@ -513,29 +727,30 @@
     updateResults();
     document.addEventListener('click',closeOnOutside);
     document.addEventListener('keydown',closeOnEscape);
-    cleanup=()=>{
+    PL.pageLifecycle({snapshot:()=>({prefs:{...prefs}}),dispose:()=>{
       document.removeEventListener('click',closeOnOutside);
       document.removeEventListener('keydown',closeOnEscape);
-    };
+    }});
   }
 
-  function manageRecord(action,id) {
+  function manageRecord(action,id,trigger) {
     const records = clone(loadRecords());
     const row = records.find(r=>r.id===id);
     const current = row?.formal || row?.draft;
     if (!current) return;
-    if (action==='edit') return PL.go('editor',{id});
+    if (action==='edit') return PL.go('editor',{id},{trigger});
     if (action==='copy') {
       try {
         PL.saveDraft({...clone(row.draft || current), id:PL.newId(), title:`${current.title}（副本）`});
         PL.toast('副本已添加，可单独编辑');
-        PL.go('personal');
+        PL.go('personal',{},{refresh:true});
       } catch { PL.toast('浏览器存储不可用，复制未完成'); }
       return;
     }
     if (action==='rename') {
       const dialog = PL.modal({
         title:'重命名战术',
+        trigger,
         body:`<form id="rename-form"><label class="dialog-field">战术名称<input required maxlength="80" name="title" value="${e(current.title)}" autofocus></label><p class="form-error" hidden>请输入战术名称。</p></form>`,
         actions:'<button type="button" class="btn" data-close-dialog>取消</button><button class="btn primary" form="rename-form" type="submit">保存名称</button>'
       });
@@ -545,7 +760,7 @@
         if (!title) {dialog.querySelector('.form-error').hidden=false;return;}
         if (row.formal) row.formal.title=title;
         if (row.draft) row.draft.title=title;
-        try {putRecords(records); PL.toast('战术已重命名'); PL.go('personal');}
+        try {putRecords(records); PL.toast('战术已重命名'); PL.go('personal',{},{refresh:true});}
         catch {PL.toast('浏览器存储不可用，重命名未完成');}
       });
       return;
@@ -553,17 +768,20 @@
     if (action==='delete') {
       const dialog = PL.modal({
         title:'删除战术',
+        trigger,
         body:`<p>确定删除 <strong>「${e(current.title)}」</strong>？它的正式战术和草稿都会被移除。</p>`,
         actions:'<button class="btn" type="button" data-close-dialog autofocus>取消</button><button class="btn danger" type="button" data-delete>删除战术</button>'
       });
       dialog.querySelector('[data-delete]').addEventListener('click',()=>{
-        try {putRecords(records.filter(r=>r.id!==id));PL.toast('战术已删除');PL.go('personal');}
+        try {putRecords(records.filter(r=>r.id!==id));PL.toast('战术已删除');PL.go('personal',{},{refresh:true});}
         catch {PL.toast('浏览器存储不可用，删除未完成');}
       });
     }
   }
 
   document.addEventListener('click',event=>{
+    const back = event.target.closest('[data-nav-back]');
+    if (back) { PL.back(back); return; }
     const link=event.target.closest('a[data-route]');
     if (!link || event.button!==0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.defaultPrevented) return;
     const href=link.getAttribute('href');
@@ -571,16 +789,26 @@
     const [name,query='']=href.slice(1).split('?');
     if(!validViews.has(name)) return;
     event.preventDefault();
-    PL.go(name,Object.fromEntries(new URLSearchParams(query)));
+    PL.go(name,Object.fromEntries(new URLSearchParams(query)),{trigger:link});
   });
-  const viewChanged = () => {
-    if (location.hash !== renderedHash) render();
-  };
-  window.addEventListener('popstate',viewChanged);
-  window.addEventListener('hashchange',viewChanged);
   PL.start = () => {
     history.scrollRestoration = 'manual';
-    render();
+    try { navigation = JSON.parse(sessionStorage.getItem(navStorageKey)); } catch {}
+    let entry = navigation?.entries && entryAtAddress();
+    if (!entry) {
+      navigation = {session:PL.newId(),entries:{},latestLists:{}};
+      entry = newEntry(location.hash,0);
+      setAddress(entry);
+    }
+    render(entry,{reload:true});
+    window.addEventListener('popstate',handleHistory);
+    window.addEventListener('hashchange',handleHistory);
+    window.addEventListener('pagehide',()=>capture());
+    window.addEventListener('beforeunload',event=>{
+      if (!lifecycle?.refresh?.()) return;
+      event.preventDefault();
+      event.returnValue = '';
+    });
     document.querySelector('.skip-link').addEventListener('click',event=>{event.preventDefault();root.focus();});
   };
 })();

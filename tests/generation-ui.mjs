@@ -102,10 +102,15 @@ try {
   await page.getByLabel('你的战术需求').fill(prompt);
   await page.getByRole('button', { name: '生成战术应用' }).click();
   const frame = page.frameLocator('iframe[title="战术应用预览"]');
-  await frame.getByRole('button', { name: '3 · 反切接球' }).click();
-  assert.equal(await frame.locator('[data-player]').count(), 10);
-  assert.match(await frame.locator('#possession').innerText(), /2 号持球/);
-  assert.match(await frame.locator('#clock').innerText(), /2\.0 \/ 2\.0 s/);
+  await frame.locator('#ready').waitFor();
+  const third = frame.getByRole('button', { name: '3 · 反切接球' });
+  await third.click();
+  await eventually(async () => {
+    assert.equal(await third.getAttribute('aria-pressed'), 'true');
+    assert.equal(await frame.locator('[data-player]').count(), 10);
+    assert.match(await frame.locator('#possession').innerText(), /2 号持球/);
+    assert.match(await frame.locator('#clock').innerText(), /2\.0 \/ 2\.0 s/);
+  });
   await frame.getByRole('button', { name: '后退 0.1 秒' }).click();
   assert.match(await frame.locator('#clock').innerText(), /1\.9 \/ 2\.0 s/);
   const desktopPreview = await checkCourt(frame.locator('#court svg'), 500);

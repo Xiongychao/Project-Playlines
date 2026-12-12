@@ -103,33 +103,39 @@
   }
   const shortCourt = (court,direction='right') => PL.court({}, {court,direction,label:`${court==='full'?'全场':'半场'}球场示意`});
   function renderEditor(root, route) {
-    const original = route.resumePlay || (route.id && route.id!=='new' ? PL.getDraft(route.id) : null);
-    const setup = !original;
-    let play = original ? clone(original) : {id:route.id && route.id!=='new'?route.id:uid(),title:'',category:'',tags:[],court:'half',direction:'right',description:'',side:'personal',frames:[initialFrame(false)],timeMode:'auto'};
-    let scenario = route.editorState?.scenario ?? play.editorScenario ?? play.scenarios?.[0]?.id ?? '';
-    let index = route.editorState?.index ?? play.editorFrame ?? 0;
-    let selected = route.editorState?.selected ?? play.editorSelection ?? '';
-    let activeTool = route.editorState?.activeTool ?? 'move';
-    let pending = route.editorState?.pending ?? null;
-    let composer = route.editorState?.composer ?? null;
-    let timeOpen = route.editorState?.timeOpen ?? false;
-    let modal = setup ? 'setup' : '';
+    let storedVersion = PL.draftVersion(route.id);
+    const recent = route.snapshot;
+    const compatible = !route.reload || recent?.draftPending || recent?.storedVersion === storedVersion;
+    const restored = recent?.play?.id === route.id && compatible ? clone(recent) : null;
+    const original = restored?.play || PL.getDraft(route.id);
+    if (!original && !route.creating) return;
+    let play = original || {id:route.id,title:'',category:'',tags:[],court:'half',direction:'right',description:'',side:'personal',frames:[initialFrame(false)],timeMode:'auto'};
+    let scenario = restored?.scenario ?? play.editorScenario ?? play.scenarios?.[0]?.id ?? '';
+    let index = restored?.index ?? play.editorFrame ?? 0;
+    let selected = restored?.selected ?? play.editorSelection ?? '';
+    let activeTool = restored?.activeTool ?? 'move';
+    let pending = restored?.pending ?? null;
+    let composer = restored?.composer ?? null;
+    let timeOpen = restored?.timeOpen ?? false;
+    let draftStarted = restored?.draftStarted ?? !!original;
+    let modal = draftStarted ? '' : 'setup';
     let saveForm = null;
     let branchName = '';
     let frameMenu = false;
-    let notice = '';
-    let saveStatus = route.editorState?.saveStatus ??
-      (PL.hasDraft && original && !PL.hasDraft(play.id) ? '正式版本' : '草稿已保存');
-    let draftStarted = !setup;
-    let draftChanged = route.editorState?.draftChanged ?? false;
-    let recentMover = route.editorState?.recentMover ?? '';
+    let notice = restored?.notice ?? '';
+    let saveStatus = restored?.saveStatus ?? (original && !PL.hasDraft(play.id) ? '正式版本' : '草稿已保存');
+    let draftChanged = restored?.draftChanged ?? false;
+    let draftPending = restored?.draftPending ?? false;
+    let recentMover = restored?.recentMover ?? '';
     let drag = null;
-    let selectedDirection = play.direction || 'right';
-    let selectedCourt = play.court || 'half';
-    let historyStack = route.editorState?.historyStack ?? [];
-    let futureHistory = route.editorState?.futureHistory ?? [];
-    let frameScroll = 0;
+    let selectedDirection = restored?.selectedDirection ?? play.direction ?? 'right';
+    let selectedCourt = restored?.selectedCourt ?? play.court ?? 'half';
+    let historyStack = restored?.historyStack ?? [];
+    let futureHistory = restored?.futureHistory ?? [];
+    let frameScroll = restored?.frameScroll ?? 0;
+    let inspectorScroll = restored?.inspectorScroll ?? 0;
     let restoreFocus = '';
+    let leaveRequest = null;
 
     function list() {
       return play.scenarios?.find((item)=>item.id===scenario)?.frames || play.frames;
@@ -155,6 +161,14 @@
     function snapshot() {
       return {play:clone(play),...state(),pending:pending?clone(pending):null,composer:composer?clone(composer):null};
     }
+    function pageSnapshot() {
+      return {
+        ...snapshot(),historyStack:clone(historyStack),futureHistory:clone(futureHistory),
+        draftStarted,draftChanged,draftPending,storedVersion,saveStatus,notice,selectedCourt,selectedDirection,
+        frameScroll:root.querySelector('.ed-strip')?.scrollLeft ?? frameScroll,
+        inspectorScroll:root.querySelector('.ed-inspector-scroll')?.scrollTop ?? inspectorScroll
+      };
+    }
     function readSnapshot(saved) {
       ({play,index,scenario,selected,activeTool,timeOpen,pending,composer,recentMover}=saved);
     }
@@ -171,8 +185,11 @@
       synchronize();
       try {
         PL.saveDraft(editablePlay());
+        storedVersion=PL.draftVersion(play.id);
+        draftPending=false;
         saveStatus='草稿已保存';
       } catch {
+        if (!draftPending) return true;
         saveStatus='草稿保存失败';
       }
       const saveText = root.querySelector('.ed-save-state');
@@ -185,9 +202,32 @@
       if (retry) retry.hidden= !failed;
       return !failed;
     }
+    function leave(proceed, cancel) {
+      if (leaveRequest) return false;
+      if (!draftPending || persist()) {
+        proceed();
+        return true;
+      }
+      leaveRequest={proceed,cancel,trigger:root.ownerDocument.activeElement};
+      render();
+      return false;
+    }
+    function continueEditing() {
+      const request=leaveRequest;
+      leaveRequest=null;
+      request.cancel?.();
+      render();
+      if (request.trigger?.isConnected) request.trigger.focus({preventScroll:true});
+    }
+    function retryLeave() {
+      if (!leaveRequest || !persist()) return;
+      const {proceed}=leaveRequest;
+      leaveRequest=null;
+      proceed();
+    }
     function commit(operation, redraw = true) {
       pushHistory();
-      draftChanged=true;
+      draftChanged=draftPending=true;
       operation();
       persist();
       if (redraw) render();
@@ -198,7 +238,7 @@
       if (!source.length) return;
       target.push(snapshot());
       readSnapshot(source.pop());
-      draftChanged=true;
+      draftChanged=draftPending=true;
       persist();
       render();
     }
@@ -823,11 +863,9 @@
       }
       return true;
     }
-    function preview(fromCurrent) {
+    function preview(fromCurrent, trigger) {
       if (!canPreview()) return;
-      persist();
-      PL.preview(timedPlay(play),{frameIndex:fromCurrent?index:0,scenario,
-        editorState:{...state(),pending,composer,historyStack,futureHistory,draftChanged,saveStatus}});
+      PL.preview(timedPlay(play),{frameIndex:fromCurrent?index:0,scenario,trigger});
     }
     function showSave() {
       saveForm={title:play.title,category:play.category,tags:play.tags.join('、'),errors:{}};
@@ -867,10 +905,12 @@
       play.title=saveForm.title.trim();
       play.category=saveForm.category;
       play.tags=[...new Set(saveForm.tags.split(/[,，、]/).map((tag)=>tag.trim()).filter(Boolean))];
-      draftChanged=true;
+      draftChanged=draftPending=true;
       const draftSaved=persist();
+      const formal=timedPlay(editablePlay());
       try {
-        PL.saveFormal(timedPlay(editablePlay()));
+        PL.saveFormal(formal);
+        storedVersion=PL.draftVersion(play.id);
       } catch {
         saveForm.errors={failed:draftSaved
           ? '保存暂未完成。草稿和之前的正式版本仍可访问。'
@@ -878,8 +918,12 @@
         render();
         return;
       }
+      play=formal;
+      draftChanged=draftPending=false;
+      saveStatus='正式版本';
+      modal='';
       PL.toast('战术已保存');
-      PL.go('personal',{saved:play.id});
+      PL.go('personal',{}, {savedId:play.id,bypass:true});
     }
     function createBranch(name) {
       const trimmed=name.trim();
@@ -1042,18 +1086,34 @@
       const {times}=timeValues(all,modesFor(play));
       return `<section class="ed-panel ed-timeline" aria-label="关键帧帧带"><div class="ed-timeline-head"><h2>关键帧 <small>${all.length} 帧</small></h2><div class="ed-hstack">${iconButton('上一帧','previous','left',index===0)}${iconButton('下一帧','next','right',index===all.length-1)}<div class="ed-menu-anchor">${iconButton('管理当前帧','frame-menu','dots')}${frameMenu?`<div class="ed-popover"><button data-ed="insert">在当前帧后插入</button><button data-ed="duplicate">复制当前帧</button><button data-ed="earlier"${disabled(index===0)}>向前移动</button><button data-ed="later"${disabled(index===all.length-1)}>向后移动</button><button data-ed="delete"${disabled(all.length===1)}>删除当前帧</button></div>`:''}</div>${button('添加下一关键帧','add',{primary:true,icon:'plus'})}</div></div><div class="ed-strip">${all.map((frame,i)=>`<div class="ed-frame-tile${active(i===index)}"><button type="button" class="ed-frame-select" data-ed="frame:${i}" aria-label="第 ${i+1} 帧，${esc(textOf(frame))}" aria-current="${i===index?'step':'false'}"><div class="ed-frame-court">${courtFor(frame)}</div><span class="ed-tile-caption"><b>${String(i+1).padStart(2,'0')}</b><span>${esc(textOf(frame))}</span></span><span class="ed-frame-note">${frame.review?'待复核':modesFor(play)!=='auto'?`${numberText(times[i])} 秒`:frame.actions.length?`${frame.actions.length} 个已确认动作`:i===0?'开场':'待编排'}</span></button></div>`).join('')}<button type="button" class="ed-add-tile" data-ed="add">＋ 下一关键帧</button></div></section>`;
     }
-    function dialog() {
-      if (!modal) return '';
-      let body='';
+    const activeLayer = () => leaveRequest ? 'leave' : modal;
+    function closeLayer(trigger) {
+      if (leaveRequest) {
+        continueEditing();
+        return;
+      }
       if (modal==='setup') {
-        body=`<h2 id="ed-dialog-title">开始画战术</h2><p>选择场型。你可以在画板上继续调整进攻方向。</p><div class="ed-court-choice"><button type="button" data-ed="setup-court:half" class="${active(selectedCourt==='half')}" aria-pressed="${selectedCourt==='half'}">${shortCourt('half')}半场</button><button type="button" data-ed="setup-court:full" class="${active(selectedCourt==='full')}" aria-pressed="${selectedCourt==='full'}">${shortCourt('full')}全场</button></div>${selectedCourt==='full'?`<label class="ed-field">进攻篮筐<select data-field="setup-direction"><option value="right"${selectedDirection==='right'?' selected':''}>右端</option><option value="left"${selectedDirection==='left'?' selected':''}>左端</option></select></label>`:''}<div class="ed-modal-actions">${button('取消','back')}${button('开始布阵','begin',{primary:true})}</div>`;
-      } else if (modal==='branch') {
+        PL.back(trigger);
+        return;
+      }
+      restoreFocus=modal==='save'?'save':'branch';
+      modal='';
+      render();
+    }
+    function dialog(layer) {
+      if (!layer) return '';
+      let body='';
+      if (layer==='setup') {
+        body=`<h2 id="ed-dialog-title">开始画战术</h2><p>选择场型。你可以在画板上继续调整进攻方向。</p><div class="ed-court-choice"><button type="button" data-ed="setup-court:half" class="${active(selectedCourt==='half')}" aria-pressed="${selectedCourt==='half'}">${shortCourt('half')}半场</button><button type="button" data-ed="setup-court:full" class="${active(selectedCourt==='full')}" aria-pressed="${selectedCourt==='full'}">${shortCourt('full')}全场</button></div>${selectedCourt==='full'?`<label class="ed-field">进攻篮筐<select data-field="setup-direction"><option value="right"${selectedDirection==='right'?' selected':''}>右端</option><option value="left"${selectedDirection==='left'?' selected':''}>左端</option></select></label>`:''}<div class="ed-modal-actions">${button('取消新建','cancel-new')}${button('开始布阵','begin',{primary:true})}</div>`;
+      } else if (layer==='leave') {
+        body=`<h2 id="ed-dialog-title">草稿未保存</h2><p>浏览器暂时无法写入草稿。保存成功后将继续前往刚才选择的页面。</p><div class="ed-modal-actions">${button('继续编辑','continue-editing')}${button('重试保存并返回','retry-leave',{primary:true})}</div>`;
+      } else if (layer==='branch') {
         body=`<h2 id="ed-dialog-title">新增防守情景</h2><p>从第 ${index+1} 帧「${esc(textOf(current()))}」分岔，沿用此前的十人站位、动作与球权。</p><form data-edform="branch"><label class="ed-field">情景名称<input name="branchName" required maxlength="24" placeholder="例如 绕后后外线出手" value="${esc(branchName)}"></label>${notice?`<div class="ed-notice error">${esc(notice)}</div>`:''}<div class="ed-modal-actions">${button('取消','close-modal')}<button type="submit" class="ed-button primary">创建情景</button></div></form>`;
       } else {
         const e=saveForm.errors;
         body=`<h2 id="ed-dialog-title">保存战术</h2><p>正式保存后，可在「我的战术」打开回放和三种版本。</p><form data-edform="save" novalidate><label class="ed-field">战术名称<input name="title" maxlength="48" aria-required="true" aria-invalid="${!!e.title}" placeholder="例如 本队挡拆应对" value="${esc(saveForm.title)}">${e.title?`<span class="ed-field-error">${e.title}</span>`:''}</label><label class="ed-field">分类<select name="category" aria-required="true" aria-invalid="${!!e.category}"><option value="">请选择分类</option>${[...new Set([...PL.categories,saveForm.category].filter(Boolean))].map((item)=>`<option value="${esc(item)}"${item===saveForm.category?' selected':''}>${esc(item)}</option>`).join('')}</select>${e.category?`<span class="ed-field-error">${e.category}</span>`:''}</label><label class="ed-field">标签（选填）<input name="tags" placeholder="用顿号分隔" value="${esc(saveForm.tags)}"></label>${e.failed||e.general?`<div class="ed-notice error" role="alert">${e.failed||e.general}</div>`:''}<div class="ed-modal-actions">${button('返回画板','close-modal')}<button type="submit" class="ed-button primary">${e.failed?'重试保存':'保存战术'}</button></div></form>`;
       }
-      return `<div class="ed-overlay" data-dialog><section class="ed-modal" role="dialog" aria-modal="true" aria-labelledby="ed-dialog-title">${body}</section></div>`;
+      return `<dialog class="ed-modal" data-dialog aria-labelledby="ed-dialog-title">${body}</dialog>`;
     }
     function render() {
       const oldStrip=root.querySelector('.ed-strip');
@@ -1062,18 +1122,22 @@
       const focusID=restoreFocus || (root.contains(before)?before.dataset.ed||'':'');
       const focusName=root.contains(before)?before.name:'';
       const focusField=root.contains(before)?before.dataset.field:'';
-      const inspectorScroll=root.querySelector('.ed-inspector-scroll')?.scrollTop || 0;
+      inspectorScroll=root.querySelector('.ed-inspector-scroll')?.scrollTop ?? inspectorScroll;
+      const layer=activeLayer();
       restoreFocus='';
-      root.innerHTML=`<div class="pl-editor"><header class="ed-header"><div><nav class="ed-breadcrumb" aria-label="面包屑"><button type="button" data-ed="back">我的战术</button>${icon('right')}<span>关键帧编辑</span></nav><h1 class="ed-title">${esc(play.title || '未命名战术')}</h1></div><div class="ed-header-actions">${draftStarted?`<span class="ed-save-state${saveStatus.includes('失败')?' error':''}" role="status">${esc(saveStatus)}</span>${button('重试保存草稿','retry-draft',{hidden:saveStatus!=='草稿保存失败'})}`:''}${button('预览','preview',{icon:'play',disabled:!draftStarted})}${button('保存','save',{primary:true,icon:'save',disabled:!draftStarted})}</div></header>${notice&&modal!=='branch'?`<div class="ed-notice" role="status"><span>${esc(notice)}</span>${iconButton('关闭提示','dismiss-notice','close')}</div>`:''}<div class="ed-grid">${roster()}${stage()}${inspector()}</div>${timeline()}${dialog()}</div>`;
+      root.innerHTML=`<div class="pl-editor"><header class="ed-header"><h1 class="ed-title">${esc(play.title || '未命名战术')}</h1><div class="ed-header-actions">${draftStarted?`<span class="ed-save-state${saveStatus.includes('失败')?' error':''}" role="status">${esc(saveStatus)}</span>${button('重试保存草稿','retry-draft',{hidden:saveStatus!=='草稿保存失败'})}`:''}${button('预览','preview',{icon:'play',disabled:!draftStarted})}${button('保存','save',{primary:true,icon:'save',disabled:!draftStarted})}</div></header>${notice&&modal!=='branch'?`<div class="ed-notice" role="status"><span>${esc(notice)}</span>${iconButton('关闭提示','dismiss-notice','close')}</div>`:''}<div class="ed-grid">${roster()}${stage()}${inspector()}</div>${timeline()}${dialog(layer)}</div>`;
       root.querySelector('.ed-strip').scrollLeft=frameScroll;
       root.querySelector('.ed-inspector-scroll').scrollTop=inspectorScroll;
       root.querySelector('.ed-court').addEventListener('touchstart',reservePlayerDrag,{passive:false});
       const modalElement=root.querySelector('.ed-modal');
       if (modalElement) {
+        modalElement.showModal();
+        modalElement.addEventListener('cancel',(event)=>{event.preventDefault();closeLayer(event.target);});
         const sameInput=focusName&&[...modalElement.querySelectorAll('[name]')].find((item)=>item.name===focusName);
         const sameControl=focusID&&[...modalElement.querySelectorAll('button[data-ed]')].find((item)=>item.dataset.ed===focusID);
-        const validationField=modal==='save'&&Object.keys(saveForm.errors).length&&modalElement.querySelector('[aria-invalid=true]');
-        (validationField || sameInput || sameControl || modalElement.querySelector(modal==='setup'?'button.active':'input'))?.focus({preventScroll:true});
+        const validationField=layer==='save'&&Object.keys(saveForm.errors).length&&modalElement.querySelector('[aria-invalid=true]');
+        const initial=layer==='setup'?'button.active':layer==='leave'?'[data-ed="continue-editing"]':'input';
+        (validationField || sameInput || sameControl || modalElement.querySelector(initial))?.focus({preventScroll:true});
       } else if(focusID) {
         [...root.querySelectorAll('button[data-ed]')].find((item)=>item.dataset.ed===focusID && !item.disabled && !item.hidden)?.focus({preventScroll:true});
       } else if (focusField) {
@@ -1173,10 +1237,9 @@
       });
     }
     function click(event) {
-      if (event.target.matches('.ed-overlay') && modal!=='setup') {
-        modal='';
-        render();
-        return;
+      if (event.target.matches('.ed-modal') && ['save','branch'].includes(activeLayer())) {
+        const {left,right,top,bottom}=event.target.getBoundingClientRect();
+        if (event.clientX<left || event.clientX>right || event.clientY<top || event.clientY>bottom) closeLayer(event.target);
       }
       const control=event.target.closest('[data-ed]');
       if (!control) {
@@ -1185,13 +1248,9 @@
       }
       const [key,value]=control.dataset.ed.split(':');
       switch (key) {
-        case 'back':
-          if (persist()) PL.go('personal');
-          else {
-            notice='草稿暂未写入浏览器。请重试保存，再返回「我的战术」。';
-            render();
-          }
-          break;
+        case 'cancel-new': closeLayer(control); break;
+        case 'continue-editing': continueEditing(); break;
+        case 'retry-leave': retryLeave(); break;
         case 'retry-draft':
           if (persist()) notice='';
           render();
@@ -1199,7 +1258,7 @@
         case 'setup-court': selectedCourt=value; render(); break;
         case 'begin':
           draftStarted=true;
-          draftChanged=true;
+          draftChanged=draftPending=true;
           play.court=selectedCourt;
           play.direction=selectedCourt==='full'?selectedDirection:'right';
           modal='';
@@ -1279,10 +1338,10 @@
         case 'confirm-action': applyAction(composedAction(),composer.actionIndex); break;
         case 'time-toggle': timeOpen=!timeOpen; render(); break;
         case 'time-mode': commit(()=>{play.timeMode=value;}); break;
-        case 'preview': preview(false); break;
-        case 'preview-current': preview(true); break;
+        case 'preview': preview(false,control); break;
+        case 'preview-current': preview(true,control); break;
         case 'save': showSave(); break;
-        case 'close-modal': restoreFocus=modal==='save'?'save':'branch'; modal=''; render(); break;
+        case 'close-modal': closeLayer(control); break;
         case 'dismiss-notice': notice=''; render(); break;
       }
     }
@@ -1420,7 +1479,7 @@
         if (undoButton) undoButton.disabled=false;
         if (redoButton) redoButton.disabled=true;
       }
-      draftChanged=true;
+      draftChanged=draftPending=true;
       if (key==='title' || key==='note' || key==='trigger') {
         current()[key]=control.value;
         if (key==='title') {
@@ -1462,7 +1521,7 @@
     }
     function pointerDown(event) {
       const court=event.target.closest('.ed-court');
-      if (!court || event.button!==0 || modal || drag) return;
+      if (!court || event.button!==0 || activeLayer() || drag) return;
       const marker=event.target.closest(draggableMarker);
       const id=marker?.dataset.player || marker?.dataset.inboundAnchor;
       drag={id,origin:coordinates(current(),id),x:event.clientX,y:event.clientY,court,
@@ -1534,17 +1593,21 @@
       }
     }
     function keydown(event) {
-      if (event.key==='Escape') {
-        if (modal==='setup') {PL.go('personal');return;}
-        if (modal || pending || composer || frameMenu) {
-          restoreFocus=modal==='save'?'save':modal==='branch'?'branch':'';
-          modal='';pending=null;composer=null;frameMenu=false;render();
+      if (activeLayer()) {
+        if (event.key==='Escape') {
+          event.preventDefault();
+          closeLayer(event.target);
+        } else if (event.key==='Tab') {
+          const controls=[...root.querySelectorAll('.ed-modal button:not(:disabled),.ed-modal input,.ed-modal select')];
+          if (event.shiftKey && event.target===controls[0]) {event.preventDefault();controls.at(-1)?.focus();}
+          if (!event.shiftKey && event.target===controls.at(-1)) {event.preventDefault();controls[0]?.focus();}
         }
+        return;
       }
-      if (event.key==='Tab' && modal) {
-        const controls=[...root.querySelectorAll('.ed-modal button:not(:disabled),.ed-modal input,.ed-modal select')];
-        if (event.shiftKey && event.target===controls[0]) {event.preventDefault();controls.at(-1)?.focus();}
-        if (!event.shiftKey && event.target===controls.at(-1)) {event.preventDefault();controls[0]?.focus();}
+      if (event.key==='Escape') {
+        if (pending || composer || frameMenu) {
+          pending=null;composer=null;frameMenu=false;render();
+        }
       }
       if (event.target.matches('input,textarea,select')) return;
       if ((event.metaKey||event.ctrlKey) && event.key.toLowerCase()==='z') {event.preventDefault();undo(event.shiftKey);return;}
@@ -1564,8 +1627,12 @@
     }
     const listeners = {click,change,input,submit,pointerdown:pointerDown,pointermove:pointerMove,pointerup:pointerUp,pointercancel:pointerUp,dragstart:dragStart,dragover:dragOver,drop,keydown};
     Object.entries(listeners).forEach(([type,handler])=>root.addEventListener(type,handler));
+    const dispose=()=>{
+      root.querySelector('.ed-modal[open]')?.close();
+      Object.entries(listeners).forEach(([type,handler])=>root.removeEventListener(type,handler));
+    };
+    PL.pageLifecycle({snapshot:pageSnapshot,leave,refresh:()=>draftPending,dispose});
     render();
-    return ()=>Object.entries(listeners).forEach(([type,handler])=>root.removeEventListener(type,handler));
   }
   PL.renderEditor=renderEditor;
 })();

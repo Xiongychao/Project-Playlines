@@ -43,6 +43,11 @@ async function chooseFrame(page, index) {
   assert.equal(await page.locator('.ed-frame-select[aria-current="step"]').getAttribute('data-ed'), `frame:${index}`);
 }
 
+async function measureVisibleCourt(svg) {
+  await svg.scrollIntoViewIfNeeded();
+  return courtMeasure(svg);
+}
+
 async function openPage(browser, base, size) {
   const mobile = size !== 'D';
   const context = await browser.newContext({
@@ -143,7 +148,7 @@ async function verifyViews(page, base, size, results) {
     if (court==='full') await field(page,'setup-direction').selectOption(direction);
     const choices = {};
     for (const type of ['half','full']) {
-      const measure = assertCourt(await courtMeasure(edit(page,`setup-court:${type}`).locator('svg')),type);
+      const measure = assertCourt(await measureVisibleCourt(edit(page,`setup-court:${type}`).locator('svg')),type);
       assert.equal(measure.hoops,type==='full'?2:1);
       choices[type]=measure.screen;
     }
@@ -151,27 +156,27 @@ async function verifyViews(page, base, size, results) {
     const created = await page.evaluate(() => JSON.parse(localStorage.getItem('playlines-v1')).at(-1).draft);
     assert.equal(created.court,court);
     assert.equal(created.direction,direction);
-    results.push({ test:'CB-T05.1', size, court, direction, choices, courtSize:assertCourt(await courtMeasure(board(page)),court).screen });
+    results.push({ test:'CB-T05.1', size, court, direction, choices, courtSize:assertCourt(await measureVisibleCourt(board(page)),court).screen });
   }
 
   for (const id of fixtureIds) {
     const { court,direction } = courtFixture(id);
     await openEditor(page,base,id);
-    const main = assertCourt(await courtMeasure(board(page)),court);
+    const main = assertCourt(await measureVisibleCourt(board(page)),court);
     const strip = [];
     for (const thumb of await page.locator('.ed-frame-court svg').all()) {
       await thumb.scrollIntoViewIfNeeded();
-      strip.push(assertCourt(await courtMeasure(thumb),court).screen);
+      strip.push(assertCourt(await measureVisibleCourt(thumb),court).screen);
     }
     await chooseFrame(page,2);
     await edit(page,'edit-action:0').click();
     await edit(page,'action-preview').click();
-    const action = assertCourt(await courtMeasure(board(page)),court);
+    const action = assertCourt(await measureVisibleCourt(board(page)),court);
     await chooseFrame(page,4);
     await edit(page,'edit-event').click();
     await edit(page,'event-preview:contact').click();
     assert.equal(await board(page).getAttribute('data-event-phase'),'contact');
-    const event = assertCourt(await courtMeasure(board(page)),court);
+    const event = assertCourt(await measureVisibleCourt(board(page)),court);
     results.push({ test:'CB-T05.2', size, court, direction, main:main.screen, strip, action:action.screen, event:event.screen });
     if ((size==='D' && court==='half' && direction==='right') || (size!=='D' && court==='full' && direction==='left')) {
       await board(page).scrollIntoViewIfNeeded();
@@ -187,7 +192,7 @@ async function verifyViews(page, base, size, results) {
     assert.equal(await field(page,'scenario').inputValue(),'alternate');
     assert.equal(await edit(page,'frame:1').getAttribute('aria-current'),'step');
     assert.match(await edit(page,'select:d5').getAttribute('class'), /active/);
-    const rotated=assertCourt(await courtMeasure(board(page)),court);
+    const rotated=assertCourt(await measureVisibleCourt(board(page)),court);
     const layout=await boxLayout(page);
     const destination=[25,66];
     await dragOnBoard(page,court,'d5',destination,size!=='D');
@@ -248,7 +253,7 @@ async function editorDownload(page,base,id,play) {
   await go(page,base,'player',id);
   await command(page,'tab','images').click();
   const svg=page.locator('.pl-image-court svg').nth(1);
-  const measured=assertCourt(await courtMeasure(svg),play.court);
+  const measured=assertCourt(await measureVisibleCourt(svg),play.court);
   const token=player(svg,'d5');
   const point=readPair(await token.getAttribute('data-anchor'));
   const expected=meters(position(play.frames[1],'d5'),play.court);
@@ -362,10 +367,10 @@ async function editPoints(page,base,size,results) {
     assert.deepEqual(raw.frames[1].actions.slice(1),original.frames[1].actions.slice(1),'unrelated screen and other routes unchanged');
 
     await edit(page,'preview-current').click();
-    assertCourt(await courtMeasure(liveBoard(page)),court);
+    assertCourt(await measureVisibleCourt(liveBoard(page)),court);
     const playerImpact=readPair(await liveBoard(page).locator('[data-event-marker]').getAttribute('data-contact'));
     nearPair(playerImpact,displayedImpact,.001,'editor and replay have exact same event render anchor');
-    await page.getByRole('button',{name:'关键帧编辑器',exact:true}).click();
+    await page.getByRole('button',{name:'返回画板',exact:true}).click();
     await board(page).waitFor();
     const title=`编辑坐标 ${size} ${court} ${direction}`;
     await saveAs(page,title);
@@ -427,7 +432,10 @@ async function touchBoardScroll(page,base,results) {
       const box=element.getBoundingClientRect();
       return { x:box.left+8, y:Math.min(box.bottom,visualViewport.height)-14 };
     });
-    const scroll=()=>page.evaluate(()=>window.scrollY);
+    const scroll=()=>page.evaluate(()=>{
+      const panel=document.querySelector('.page-scroll');
+      return panel && getComputedStyle(panel).overflowY==='auto' ? panel.scrollTop : window.scrollY;
+    });
     const before=await scroll();
     const target=offset=>[{x,y:y-offset,id:1}];
     const cdp=await page.context().newCDPSession(page);
@@ -578,7 +586,7 @@ async function reviewFidelity(page,base,results) {
   const path=join(evidence,'CB-T13.3-repaired.png');
   await file.saveAs(path);
   const svg=page.locator('.pl-image-court svg').nth(11);
-  const measure=assertCourt(await courtMeasure(svg),saved.court);
+  const measure=assertCourt(await measureVisibleCourt(svg),saved.court);
   assert.equal(await svg.locator('[data-action-kind="shot"]').getAttribute('data-action-player'),'o3');
   const raster=await measurePng(page,await readFile(path),measure,saved.court,saved.direction);
   results.push({ test:'CB-T13.3', entry:'possession-conflict-repair', lesson, original:original.frames[11].ballEvent, repaired:saved.frames[11].ballEvent, note, path, raster });

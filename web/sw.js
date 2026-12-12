@@ -5,7 +5,18 @@ const entries = (/* PRECACHE */ []).map(path => new URL(path.slice(1) || './', s
 const paths = new Set(entries);
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(cacheName).then((cache) => cache.addAll(entries)).then(() => self.skipWaiting()));
+  event.waitUntil((async () => {
+    const cache = await caches.open(cacheName);
+    await Promise.all(entries.map(async path => {
+      // An updating browser can still hold HTTP responses from the prior shell.
+      const url = new URL(path, scope);
+      url.searchParams.set('build', cacheName);
+      const response = await fetch(url, {cache:'reload'});
+      if (!response.ok) throw new Error(`Unable to cache ${path}`);
+      await cache.put(path, response);
+    }));
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (event) => {

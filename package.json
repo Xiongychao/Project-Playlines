@@ -13,6 +13,7 @@
     "test:browser": "node tests/prd.mjs",
     "test:generate": "node tests/generation-ui.mjs",
     "test:competition": "node --test tests/competition-data.test.mjs tests/competition-render.test.mjs && node tests/competition-ui.mjs",
-    "test:court": "node tests/court.mjs"
+    "test:court": "node tests/court.mjs",
+    "test:navigation": "node tests/navigation/run.mjs"
   }
 }

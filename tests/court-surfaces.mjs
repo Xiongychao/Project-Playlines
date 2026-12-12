@@ -23,6 +23,9 @@ async function courts(locator, label, rows, viewport) {
   assert.ok(await locator.count(), 'Expected visible drawings for ' + label);
   for (const [index, svg] of (await locator.all()).entries()) {
     const court = await svg.getAttribute('data-court-type');
+    if (await svg.evaluate(node=>getComputedStyle(node.closest('.page-scroll') || document.body).overflowY === 'auto')) {
+      await svg.scrollIntoViewIfNeeded();
+    }
     const measure = assertCourt(await courtMeasure(svg), court);
     await roster(svg);
     rows.push({ viewport, label, index, court, expected: dimensions(court) / 15, actual: measure.screen, scale: measure.axes });
@@ -116,7 +119,8 @@ function fixedPlan(court) {
   };
 }
 
-const iframe = page => page.frameLocator('iframe[title="战术应用预览"]');
+const previewSelector = 'iframe[title="战术应用预览"]';
+const iframe = page => page.frameLocator(previewSelector);
 const shortLandscapes = {
   L480: { width:480, height:240 },
   L568: { width:568, height:240 },
@@ -156,7 +160,7 @@ async function compactPortable(view) {
 }
 
 async function compactPreview(page,frame,viewport) {
-  const element = page.locator('iframe[title="战术应用预览"]');
+  const element = page.locator(previewSelector);
   await element.evaluate(node => node.scrollIntoView({block:'start'}));
   const frameRect = await element.boundingBox();
   assert.ok(frameRect.y>=-1 && frameRect.y+frameRect.height<=viewport.height+1, 'Preview iframe fits the visual viewport');
@@ -166,6 +170,14 @@ async function compactPreview(page,frame,viewport) {
   near(Number(await frame.locator('#time').inputValue()),.1,.002,'Short landscape touch step');
   near(await page.evaluate(() => window.scrollY),scrollY,1,'Preview touch does not scroll its containing page');
   return { frameRect,...metrics };
+}
+
+async function visiblePreview(page) {
+  // Bring the sandbox into view before attempting any frame-local input.
+  await page.locator(previewSelector).evaluate(node => node.scrollIntoView({ block:'center', behavior:'instant' }));
+  const frame = iframe(page);
+  await frame.locator('#ready').waitFor();
+  return frame;
 }
 
 async function generate(page, prompt) {
@@ -187,6 +199,15 @@ async function download(page, filename) {
   await (await pending).saveAs(path);
   return path;
 }
+
+async function selectReplayFrame(view, button, activate) {
+  await view.locator('#ready').waitFor();
+  const title = await button.innerText();
+  await button.scrollIntoViewIfNeeded();
+  await activate(button);
+  await eventually(async () => assert.equal(await button.getAttribute('aria-pressed'), 'true', `Selected replay frame ${title}`));
+}
+
 async function moveReplay(view, touch, exactDuration = 2) {
   const press = locator => touch ? locator.tap() : locator.click();
   const clock = view.locator('#clock');
@@ -194,14 +215,15 @@ async function moveReplay(view, touch, exactDuration = 2) {
   const next = view.getByRole('button',{name:'前进 0.1 秒'});
   const previous = view.getByRole('button',{name:'后退 0.1 秒'});
   const main = view.locator('#toggle');
-  await press(view.locator('#frames button').first());
+  const frames = view.locator('#frames button');
+  await selectReplayFrame(view, frames.first(), press);
   await press(next);
   await press(next);
   near(Number(await range.inputValue()),.2,.002,'Two forward steps');
   await press(previous);
   near(Number(await range.inputValue()),.1,.002,'Back step');
   assert.match(await clock.innerText(), /^0\.1/);
-  await press(view.locator('#frames button').last());
+  await selectReplayFrame(view, frames.last(), press);
   near(Number(await range.inputValue()),exactDuration,.002,'Last frame');
   assert.equal(await view.locator('#possession').innerText(),'防守 4 号持球');
   await press(main);
@@ -226,10 +248,16 @@ async function checkBasket(view, court) {
     near(px,court === 'full' ? 1.575 : 12.425,1e-6,'Shot/rebound hoop x');
     near(py,7.5,1e-6,'Shot/rebound hoop y');
   }
-  await view.locator('#frames button').nth(1).click();
-  const end = (await view.locator('[data-action-kind="shot"]').getAttribute('data-action-end')).split(',').map(Number);
-  await view.locator('#frames button').nth(2).click();
-  const start = (await view.locator('[data-action-kind="rebound"]').getAttribute('data-action-start')).split(',').map(Number);
+  const viaKeyboard = button => button.press('Enter');
+  const frames = view.locator('#frames button');
+  await selectReplayFrame(view, frames.nth(1), viaKeyboard);
+  const shotRoute = view.locator('#court [data-action-kind="shot"]');
+  assert.equal(await shotRoute.count(), 1, 'Shot route is painted after selecting the shot frame');
+  const end = (await shotRoute.getAttribute('data-action-end')).split(',').map(Number);
+  await selectReplayFrame(view, frames.nth(2), viaKeyboard);
+  const reboundRoute = view.locator('#court [data-action-kind="rebound"]');
+  assert.equal(await reboundRoute.count(), 1, 'Rebound route is painted after selecting the rebound frame');
+  const start = (await reboundRoute.getAttribute('data-action-start')).split(',').map(Number);
   for (const point of [end,start]) {
     near(point[0],court === 'full' ? 1.575 : 12.425,.002,'Painted hoop route anchor x');
     near(point[1],7.5,.002,'Painted hoop route anchor y');
@@ -263,7 +291,7 @@ async function verifyAI(browser, modelRequests, replacement, proxy) {
     assert.equal(await page.getByLabel('你的战术需求').inputValue(),priorPrompt);
     const restoredData = await page.evaluate(() => JSON.parse(localStorage.getItem('playlines-creator-v1')));
     assert.deepEqual(restoredData.result.play,oldPlay);
-    await checkBasket(iframe(page),'half');
+    await checkBasket(await visiblePreview(page),'half');
     const files = [{
       kind:'half', sample:'旧记录重导', path:await download(page,'CB-T17-旧记录重导.html'),
       play:oldPlay, flight:await flightSamples(iframe(page)),
@@ -277,7 +305,7 @@ async function verifyAI(browser, modelRequests, replacement, proxy) {
       assert.equal(await page.getByLabel('你的战术需求').inputValue(),prompt);
       await iframe(page).locator('#ready').waitFor();
       assert.match(await page.locator('.creator-result small').innerText(), /在线 AI 生成/);
-      const hoop = await checkBasket(iframe(page),court);
+      const hoop = await checkBasket(await visiblePreview(page),court);
       for (const [key,viewport] of Object.entries(previewViewports)) {
         const check = await browser.newContext({ viewport, hasTouch:key !== 'D', isMobile:key !== 'D', acceptDownloads:true });
         const preview = await check.newPage();
@@ -285,8 +313,7 @@ async function verifyAI(browser, modelRequests, replacement, proxy) {
           await open(preview,proxy.url,'generate');
           await preview.evaluate(data => localStorage.setItem('playlines-creator-v1',JSON.stringify(data)), { prompt, result:{ play,source:'ai',prompt } });
           await preview.reload();
-          const frame = iframe(preview);
-          await frame.locator('#ready').waitFor();
+          const frame = await visiblePreview(preview);
           const drawn = assertCourt(await courtMeasure(frame.locator('#court svg')),court);
           await roster(frame.locator('#court svg'));
           const metrics = await frame.locator('.transport').evaluate(node =>

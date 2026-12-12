@@ -90,7 +90,7 @@ try {
     return value;
   });
 
-  await page.locator('.pl-crumb [data-command="back"]').click();
+  await page.locator('[data-nav-back]:visible, .pl-crumb [data-command="back"]:visible').click();
   await page.locator(`.card-open[href*="${record.id}"]`).click();
   await tab('text');
   const textAfterReopen = await readText();

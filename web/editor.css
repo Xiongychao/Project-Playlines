@@ -3,10 +3,9 @@
 .pl-editor button:disabled{cursor:default;opacity:.42}
 .pl-editor button:focus-visible,.pl-editor input:focus-visible,.pl-editor select:focus-visible,.pl-editor textarea:focus-visible{outline:2px solid var(--ed-accent);outline-offset:2px}
 .ed-header{display:flex;align-items:end;justify-content:space-between;gap:22px;margin:0 0 25px}
-.ed-breadcrumb,.ed-subtle{color:var(--ed-muted);font-size:13px}
-.ed-breadcrumb{display:flex;align-items:center;gap:8px;margin-bottom:9px}
-.ed-breadcrumb button,.ed-textbutton{background:none;border:0;padding:0;text-decoration:none}
-.ed-breadcrumb button:hover,.ed-textbutton:hover{text-decoration:underline}
+.ed-subtle{color:var(--ed-muted);font-size:13px}
+.ed-textbutton{background:none;border:0;padding:0;text-decoration:none}
+.ed-textbutton:hover{text-decoration:underline}
 .ed-title{font-size:clamp(32px,3.15vw,50px);line-height:1.12;letter-spacing:-.055em;margin:0;font-weight:750}
 .ed-header-actions,.ed-hstack{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .ed-save-state{display:inline-flex;align-items:center;gap:7px;margin-right:6px;font-size:13px;color:var(--ed-muted);white-space:nowrap}
@@ -117,8 +116,8 @@
 .ed-popover{position:absolute;z-index:3;top:calc(100% + 4px);right:0;min-width:158px;background:var(--ed-surface);border:1px solid var(--ed-border);border-radius:7px;padding:4px;box-shadow:0 8px 24px #0002}
 .pl-editor .ed-popover button{border:0;background:none;display:block;width:100%;text-align:left;padding:8px;font-size:13px;border-radius:4px}
 .pl-editor .ed-popover button:hover:not(:disabled){background:var(--ed-paper)}
-.ed-overlay{position:fixed;z-index:50;inset:0;display:grid;place-items:center;padding:20px;background:#211d1980;overflow:auto}
-.ed-modal{background:var(--ed-surface);border:1px solid var(--ed-border);border-radius:14px;padding:23px;width:min(100%,484px);box-shadow:0 16px 60px #0003;max-height:calc(100dvh - 40px);overflow:auto}
+.ed-modal{background:var(--ed-surface);color:var(--ed-ink);border:1px solid var(--ed-border);border-radius:14px;padding:23px;width:min(calc(100% - 40px),484px);box-shadow:0 16px 60px #0003;max-height:calc(100dvh - 40px);overflow:auto}
+.ed-modal::backdrop{background:#211d1980}
 .ed-modal h2{font-size:24px;letter-spacing:-.035em;margin:0 0 8px}
 .ed-modal p{color:var(--ed-muted);margin-bottom:15px}
 .ed-modal-actions{display:flex;gap:8px;justify-content:end;margin-top:18px}
@@ -138,7 +137,7 @@
   .ed-court{height:clamp(210px,calc(100dvh - 116px),360px)}
   .ed-court svg{height:100%}
 }
-.ed-breadcrumb svg{width:14px;height:14px;flex:none}.ed-roster-fill{margin-top:10px}.ed-roster-fill .ed-button{padding-inline:7px;font-size:12px}.ed-direction select{font:inherit;color:inherit;background:var(--ed-surface);border:1px solid var(--ed-border);border-radius:4px;padding:2px 3px}.ed-branch-controls select{width:auto;font-size:13px;padding:5px 8px}.ed-ball-select,.ed-ball-change{margin-top:8px!important}.ed-action-card .ed-field{margin:0}.ed-preview-from .ed-button{width:100%}.ed-time-foot{display:grid;gap:5px;margin-top:6px}.ed-timeline.ed-panel{overflow:visible}.ed-notice .ed-icon-button{min-height:20px;min-width:20px;padding:1px}.ed-notice .ed-button{font-size:11px;min-height:24px;padding:3px 5px}.ed-modal .ed-field select[aria-invalid=true]{border-color:#b64331}.ed-save-state.error{color:#a73425}
+.ed-roster-fill{margin-top:10px}.ed-roster-fill .ed-button{padding-inline:7px;font-size:12px}.ed-direction select{font:inherit;color:inherit;background:var(--ed-surface);border:1px solid var(--ed-border);border-radius:4px;padding:2px 3px}.ed-branch-controls select{width:auto;font-size:13px;padding:5px 8px}.ed-ball-select,.ed-ball-change{margin-top:8px!important}.ed-action-card .ed-field{margin:0}.ed-preview-from .ed-button{width:100%}.ed-time-foot{display:grid;gap:5px;margin-top:6px}.ed-timeline.ed-panel{overflow:visible}.ed-notice .ed-icon-button{min-height:20px;min-width:20px;padding:1px}.ed-notice .ed-button{font-size:11px;min-height:24px;padding:3px 5px}.ed-modal .ed-field select[aria-invalid=true]{border-color:#b64331}.ed-save-state.error{color:#a73425}
 @media(min-width:901px){
   .pl-editor{--ed-court-height:clamp(300px,calc(100dvh - 520px),450px)}
   .ed-court{background:#dbb285;height:var(--ed-court-height)}

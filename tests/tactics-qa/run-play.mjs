@@ -218,8 +218,10 @@ function caseHelper(page, environmentId, dir, caseInfo, output, rows, missing) {
     const id = fixtures[sample] ?? rows[sample]?.id;
     if (!id) throw blocked(`缺少 NEW-${sample.slice(1)} 由当前候选界面正式保存的记录。`);
     const teaching=Object.hasOwn(fixtures,sample);
-    const header=page.locator(`a[data-route="${teaching?'teaching':'personal'}"]`).first();
-    if (await header.count()) await press(header); else await page.goto(base+'#'+(teaching?'teaching':'personal'));
+    const home=page.locator('[data-nav-home]:visible').first();
+    const library=page.locator('nav a[data-route="teaching"]:visible').first();
+    if (!teaching || !await library.count()) await press(home);
+    if (teaching) await press(library);
     if (['WNBA','FR'].includes(sample)) await press(page.locator('[data-tab="defense"]'));
     if (search) await page.locator('input[data-field="q"]').fill(rows[sample].formal.title);
     const link = page.locator(`a.card-open[href="#player?id=${id}"]`);
@@ -549,7 +551,7 @@ caseHandlers['PLAY-04'] = async h=>{
 };
 
 caseHandlers['PLAY-05'] = async h=>{
-  const {page,navigate,result,shot,seekAt,hit,step,tab,jump,snap}=h;
+  const {page,navigate,result,shot,seekAt,press,hit,step,tab,jump,snap}=h;
   const phaseSamples = cases.find(({id})=>id==='PLAY-05').testData.phaseSamples;
   let configured, setupError, second;
   const targetA={t:3.1,mode:'time',speed:1.5,step:.1,filter:'defense',clock:'进攻钟 20.9 秒',play:'继续',present:false};
@@ -651,7 +653,7 @@ caseHandlers['PLAY-05'] = async h=>{
     await hit('mode','time');await step(.8);
     await hit('speed',.5);await hit('filter','all');await hit('mode','frames');
     second=await seekAt(1.5);
-    await hit('back');return second;
+    await press(page.locator('.page-navigation [data-nav-back]'));return second;
   }
   await result('V03',async(a,e)=>{
     a.before=await configureB();
@@ -963,7 +965,7 @@ async function execute(testCase,run,environmentId,fixtureSet){
     const page=await context.newPage();page.setDefaultTimeout(5500);
     page.on('pageerror',err=>output.pageErrors.push(err.message));
     await page.goto(base+'#personal');
-    await page.waitForFunction(()=>typeof PL.makeTimeline==='function'&&document.querySelector('a[data-route="personal"]'));
+    await page.waitForFunction(()=>typeof PL.makeTimeline==='function'&&document.querySelector('[data-nav-home]'));
     output.environment=await bounds(page);
     const h=caseHelper(page,environmentId,dir,testCase,output,rows,missing);
     try{await caseHandlers[testCase.id](h);}catch(err){
