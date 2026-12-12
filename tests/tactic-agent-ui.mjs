@@ -599,6 +599,42 @@ async function desktop(page, context) {
       });
     }
   } else blocked('TA-T20','F4','prefix-and-comparison','新旧锚点一致','F1 尚无可继续的正式回放');
+  let scopeSource = creation.status === 'PASS' ? creation.actual.version : null;
+  for (const decision of ['从头重排一版','保留前缀，只改后段']) {
+    await record(page,'TA-T22',decision.startsWith('从头') ? 'restart' : 'keep','locked-scope', '锁定开场冲突先问，按教练选择决定是否改场型',async () => {
+      await page.goto(new URL('#agent',origin).href);
+      if (!scopeSource) {
+        await reset(page);
+        await send(page,f1);
+        scopeSource = (await outcome(page,'ready')).current;
+      } else {
+        if ((await saved(page)).question) {
+          await hit(action(page,'cancel-question'));
+          await eventually(async () => assert.equal((await saved(page)).question,null));
+        }
+        await hit(action(page,'version').and(page.locator(`[data-value="${scopeSource.id}"]`)));
+      }
+      const before = scopeSource;
+      const anchor = await chooseAnchor(page,before,2);
+      const input = '我想把开场换成全场。到第三帧为止先锁定，传球和终结沿用这版。';
+      await send(page,input);
+      const asked = await outcome(page,'awaiting_coach');
+      assert.equal(asked.question.kind,'locked_scope');
+      const priorCurrent = asked.current?.id;
+      await hit(action(page,'answer').filter({ hasText:decision }));
+      const data = await outcome(page,'ready',{ previousId:priorCurrent });
+      assert.equal(data.previous.id,before.id);
+      if (decision.startsWith('从头')) assert.equal(data.current.play.court,'full');
+      else {
+        assert.equal(data.current.sourceVersionId,before.id);
+        assert.equal(data.current.anchorFrameId,anchor.frame.id);
+        assert.equal(data.current.play.court,before.play.court);
+        assert.equal(data.current.play.direction,before.play.direction);
+        assert.deepEqual(data.current.play.frames.slice(0,anchor.anchor+1),before.play.frames.slice(0,anchor.anchor+1));
+      }
+      return { input,question:asked.question,decision,lockedFrames:3,source:evidenceVersion(before),version:evidenceVersion(data.current) };
+    });
+  }
   await record(page,'TA-T04','F2','question-and-choice','一次提问，两选项，答 5 号仍继承 5 给 1 掩护',async shot => {
     await page.goto(new URL('#agent',origin).href);
     await reset(page);
@@ -696,7 +732,11 @@ async function desktop(page, context) {
   });
   await record(page,'TA-T08','selection','question-then-anchor','无锚点先问对象，选择版本和帧后用于同指令',async () => {
     let before = (await saved(page))?.current;
-    if (!before) { await reset(page); await send(page,f1); before = (await outcome(page,'ready')).current; }
+    if (!before || before.play.court !== 'half') {
+      await reset(page);
+      await send(page,f1);
+      before = (await outcome(page,'ready')).current;
+    }
     const input = '从这里改，1 号改传给 3 号投篮。';
     await send(page,input);
     const unresolved = await outcome(page,'awaiting_coach');
@@ -718,41 +758,7 @@ async function desktop(page, context) {
     assert.match(await page.locator('.agent-question').innerText(),/单回合|一条/);
     return { input,question:data.question,readyVersionCount:0 };
   });
-  let scopeSource;
-  for (const decision of ['从头重排一版','保留前缀，只改后段']) {
-    await record(page,'TA-T22',decision.startsWith('从头') ? 'restart' : 'keep','locked-scope', '锁定开场冲突先问，按教练选择决定是否改场型',async () => {
-      if (!scopeSource) {
-        await reset(page);
-        await send(page,f1);
-        scopeSource = (await outcome(page,'ready')).current;
-      } else {
-        if ((await saved(page)).question) {
-          await hit(action(page,'cancel-question'));
-          await eventually(async () => assert.equal((await saved(page)).question,null));
-        }
-        await hit(action(page,'version').and(page.locator(`[data-value="${scopeSource.id}"]`)));
-      }
-      const before = scopeSource;
-      const anchor = await chooseAnchor(page,before,2);
-      const input = '我想把开场换成全场。到第三帧为止先锁定，传球和终结沿用这版。';
-      await send(page,input);
-      const asked = await outcome(page,'awaiting_coach');
-      assert.equal(asked.question.kind,'locked_scope');
-      const priorCurrent = asked.current?.id;
-      await hit(action(page,'answer').filter({ hasText:decision }));
-      const data = await outcome(page,'ready',{ previousId:priorCurrent });
-      assert.equal(data.previous.id,before.id);
-      if (decision.startsWith('从头')) assert.equal(data.current.play.court,'full');
-      else {
-        assert.equal(data.current.sourceVersionId,before.id);
-        assert.equal(data.current.anchorFrameId,anchor.frame.id);
-        assert.equal(data.current.play.court,before.play.court);
-        assert.equal(data.current.play.direction,before.play.direction);
-        assert.deepEqual(data.current.play.frames.slice(0,anchor.anchor+1),before.play.frames.slice(0,anchor.anchor+1));
-      }
-      return { input,question:asked.question,decision,lockedFrames:3,source:evidenceVersion(before),version:evidenceVersion(data.current) };
-    });
-  }
+
 }
 
 async function production(page) {
@@ -790,13 +796,33 @@ async function production(page) {
 }
 
 await mkdir(output,{recursive:true});
-const worker = await fetch(new URL('sw.js',origin));
-assert.equal(worker.status,200);
-const buildId = (await worker.text()).match(/const cacheName = cachePrefix \+ '([^']+)'/)?.[1];
-assert.ok(buildId,'Read the candidate build revision');
 const browser = await launchBrowser();
 browserVersion = browser.version();
+let buildId;
 try {
+  let workerText;
+  if (environment === 'P') {
+    const probe = await browser.newContext();
+    try {
+      const page = await probe.newPage();
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          const response = await page.goto(new URL('sw.js',origin).href,{ timeout:15_000,waitUntil:'domcontentloaded' });
+          assert.equal(response.status(),200);
+          workerText = await response.text();
+          break;
+        } catch (error) {
+          if (attempt === 3) throw error;
+        }
+      }
+    } finally { await probe.close(); }
+  } else {
+    const response = await fetch(new URL('sw.js',origin));
+    assert.equal(response.status,200);
+    workerText = await response.text();
+  }
+  buildId = workerText.match(/const cacheName = cachePrefix \+ '([^']+)'/)?.[1];
+  assert.ok(buildId,'Read the candidate build revision');
   const context = await browser.newContext({ viewport,isMobile:mobile,hasTouch:mobile,...(mode === 'controlled' ? { serviceWorkers:'block' } : {}) });
   assert.deepEqual(await context.storageState(), { cookies:[],origins:[] });
   const page = await context.newPage();

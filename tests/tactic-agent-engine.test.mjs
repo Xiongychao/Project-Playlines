@@ -274,6 +274,53 @@ test('blocks early or unregistered tools, repairs once with the locked pass requ
   });
 });
 
+test('grounds the first draft and one repair in the confirmed left basket and verifies the revised release', async () => {
+  const text = '全场向左篮打反击，1 号从后场长传给沿边路前插的 3 号，3 号接球上篮。';
+  const release = { kind: 'shot', player: 'o3', finish: 'layup' };
+  function leftLayup(x) {
+    const candidate = { ...versioned('o3'), court: 'full', direction: 'left' };
+    for (const frame of candidate.frames) frame.positions.o1 = { x: 89, y: 48 };
+    candidate.frames.at(-1).positions.o3 = { x, y: 50 };
+    candidate.frames.push({ ...structuredClone(candidate.frames.at(-1)), id: 'left-release', t: 3, ball: null,
+      title: '左篮终结', note: '3 号接球后上篮。', actions: [{ ...release, label: '3 号上篮。' }] });
+    return candidate;
+  }
+  const result = await run('left-rim', text, model([
+    ({ instructions }) => {
+      assert.doesNotMatch(instructions, /本轮进攻目标/u);
+      return call('record_intent', intent([
+        quote('left-rim', '全场', 'court', 'full'),
+        quote('left-rim', '向左篮', 'direction', 'left'),
+        quote('left-rim', '3 号接球上篮', 'required_action', release)
+      ]));
+    },
+    ({ instructions }) => {
+      assert.match(instructions, /进攻目标是左篮，篮圈百分比坐标为 \[9\.37, 50\]/u);
+      assert.match(instructions, /全场快攻从另一端开始，进攻整体 x 递减/u);
+      return call('check_tactic', leftLayup(90));
+    },
+    ({ instructions, input: history }) => {
+      assert.match(instructions, /进攻目标是左篮/u);
+      const output = JSON.parse(history.at(-1).output);
+      assert.equal(output.repairsRemaining, 1);
+      assert.equal(output.issues[0].rule, 'geometry.layup-release');
+      assert.equal(output.issues[0].frameId, 'left-release');
+      assert.ok(output.issues[0].actual.rimDistance > 24);
+      const { instruction, ...hint } = output.repairHint;
+      assert.match(instruction, /上一帧的持球人位置/u);
+      assert.deepEqual(hint, { court: 'full', direction: 'left', attackRim: [9.37, 50], frameId: 'fixture-2', player: 'o3' });
+      return call('check_tactic', leftLayup(10));
+    }
+  ]));
+  assert.equal(result.status, 'ready', JSON.stringify(result.trace));
+  assert.equal(result.trace.repairs, 1);
+  assert.deepEqual(result.trace.tools.filter(({ name }) => name === 'check_tactic').map(({ status }) => status), ['failed', 'passed']);
+  const checked = result.trace.checks.find(({ rule }) => rule === 'geometry.layup-release');
+  assert.deepEqual(checked.actual.point, [10, 50]);
+  assert.ok(checked.actual.rimDistance < 0.2);
+  assert.equal(result.version.play.direction, 'left');
+});
+
 test('uses at most five calls and the active deadline also stops a non-cooperative fetcher', async () => {
   const result = await run('budget', '半场。', model(Array.from({ length: 5 }, () => call('search_openings', { family: '挡拆' }))));
   assert.equal(result.code, 'MODEL_CALL_LIMIT');

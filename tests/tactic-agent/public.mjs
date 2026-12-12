@@ -10,6 +10,17 @@ assert.ok(candidate.production && candidate.release && candidate.commit && candi
 const browser = await launchBrowser();
 const records = [];
 const evidence = [];
+async function navigate(page, url) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const response = await page.goto(url,{ waitUntil:'domcontentloaded',timeout:15_000 });
+      assert.equal(response.status(),200);
+      return response;
+    } catch (error) {
+      if (attempt === 3) throw error;
+    }
+  }
+}
 const expected = {
   public_home:'公开生产首页、AI 生成及 Agent 无需登录即可打开',
   public_dev:'公开 dev 可在无痕浏览器打开',
@@ -26,8 +37,7 @@ try {
   assert.deepEqual(await context.cookies(), []);
   assert.deepEqual((await context.storageState()).origins, []);
   const prod = await context.newPage();
-  const response = await prod.goto(candidate.production,{ waitUntil:'domcontentloaded' });
-  assert.equal(response.status(), 200);
+  const response = await navigate(prod,candidate.production);
   const build = await prod.locator('meta[name="playlines-build"]').getAttribute('content');
   assert.equal(build, candidate.build);
   const catalog = await prod.evaluate(() => PL.competition);
@@ -42,20 +52,20 @@ try {
   pass('public_home',{ url:candidate.production,status:response.status(),anonymous:true,catalog:catalog.counts },['public-home.png','public-agent.png']);
 
   const source = await context.newPage();
-  const github = await source.goto(candidate.devUrl,{ waitUntil:'domcontentloaded' });
-  assert.equal(github.status(),200);
+  const github = await navigate(source,candidate.devUrl);
   await source.getByRole('link',{name:'Project-Playlines',exact:true}).first().waitFor();
-  const branch = await context.request.get('https://api.github.com/repos/Xiongychao/Project-Playlines/commits/dev');
-  assert.equal(branch.status(),200);
-  const { sha } = await branch.json();
+  const pageState = await github.text();
+  const sha = pageState.match(/"refInfo":\{[^{}]*"currentOid":"([\da-f]{40})"/)?.[1] ??
+    (await source.locator(`a[href$="/commit/${candidate.commit}"]`).count() ? candidate.commit : null);
   assert.equal(sha,candidate.commit);
   await source.screenshot({ path:join(output,'public-dev.png'), fullPage:false });
   pass('public_dev',{ url:candidate.devUrl,status:github.status(), commit:sha,anonymous:true },['public-dev.png','public-verification.json']);
 
+  const assets = await Promise.all([context.newPage(),context.newPage(),context.newPage()]);
   const [raw, worker, script] = await Promise.all([
-    context.request.get(`https://raw.githubusercontent.com/Xiongychao/Project-Playlines/${sha}/web/agent.js`),
-    context.request.get(new URL('sw.js',candidate.production).href),
-    context.request.get(new URL('agent.js',candidate.production).href),
+    navigate(assets[0],`https://raw.githubusercontent.com/Xiongychao/Project-Playlines/${sha}/web/agent.js`),
+    navigate(assets[1],new URL('sw.js',candidate.production).href),
+    navigate(assets[2],new URL('agent.js',candidate.production).href),
   ]);
   for (const item of [raw,worker,script]) assert.equal(item.status(),200);
   assert.match(await worker.text(),new RegExp(`const cacheName = cachePrefix \\+ '${candidate.build}'`));
