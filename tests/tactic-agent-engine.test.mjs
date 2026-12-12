@@ -130,11 +130,7 @@ test('distinguishes all five clear, ambiguous and defaultable intent cases', asy
 
 test('treats a specified elevator catch-and-shoot as complete and locks the requested roles', async () => {
   const input = '画一个电梯门战术，要求 4 号位持球，最终由 1 号位接球投篮。';
-  const position = plan().frames[0].positions;
-  const release = { ...position, o1:{ x:67, y:50 } };
-  const candidate = { mode:'create', title:'电梯门接投', description:'4 号发起，由 1 号接投。', screeners:['o3','o5'], defender:'d1',
-    frames:[position, { ...position, o1:{ x:56, y:50 } }, { ...release, o3:{ x:60, y:43 }, o5:{ x:60, y:57 } }, release, release]
-      .map((positions, index) => ({ positions, title:`关键帧 ${index + 1}`, note:'五对五战术讲解。' })) };
+  const candidate = { mode: 'create', screeners: ['o3','o5'], defender: 'd1', positions: plan().frames[0].positions };
   const result = await run('elevator', input, model([
     call('record_intent', intent([
       quote('elevator', '要求 4 号位持球', 'required_action', { kind: 'dribble', player: 'o4' }),
@@ -160,7 +156,28 @@ test('treats a specified elevator catch-and-shoot as complete and locks the requ
   assert.equal(result.status, 'ready');
   assert.deepEqual(result.version.play.frames.map(({ ball }) => ball), ['o4', 'o4', 'o4', 'o1', null]);
   assert.deepEqual(result.version.play.frames[2].actions.map(({ kind, player }) => [kind, player]), [['screen', 'o3'], ['screen', 'o5']]);
+  assert.equal(result.version.play.frames[1].actions[0].points.length, 3);
+  assert.ok(result.trace.checks.some(({ rule }) => rule === 'geometry.elevator-gate'));
   assert.deepEqual(result.trace.tools.map(({ name }) => name), ['record_intent', 'check_tactic']);
+});
+
+test('elevator aliases preserve a changed handler, finisher, court and basket', async (context) => {
+  const candidate = { mode: 'create', screeners: ['o1','o4'], defender: 'd5', positions: plan().frames[0].positions };
+  for (const [mode, wording, expectedFinish] of [
+    ['left-three', '请画一个全场 Elevator doors：开场由二号位持球，最后由五号位接球投三分，进攻左篮。', 'three'],
+    ['left-layup', '安排一套全场电梯掩护，2 号先持球，最终 5 号接球上篮，攻左侧篮筐。', 'layup']
+  ]) await context.test(mode, async () => {
+    const result = await run(mode, wording, model([
+      call('record_intent', intent()),
+      call('check_tactic', candidate)
+    ]));
+    assert.equal(result.status, 'ready', JSON.stringify(result.issues ?? result.error));
+    const { court, direction, frames } = result.version.play;
+    assert.deepEqual([court, direction, frames[0].ball], ['full', 'left', 'o2']);
+    assert.equal(frames[3].ball, 'o5');
+    assert.equal(frames[4].actions[0].finish, expectedFinish);
+    assert.ok(result.trace.checks.some(({ rule }) => rule === 'geometry.elevator-gate'));
+  });
 });
 
 test('misclassified records still ask the receiver, then preserve pass actor and hear a short response', async () => {

@@ -269,7 +269,22 @@ test('elevator gate requires two distinct off-ball screeners before or with the 
     assert.equal(result.passed, true, JSON.stringify(result.issues));
     const record = result.checks.find(({ rule }) => rule === 'geometry.elevator-gate');
     assert.equal(record.frameId, gateFrame);
-    assert.deepEqual(record.actual, { receiver: 'o1', catchFrameId: 'catch', shotFrameId: 'release', screeners: ['o2', 'o5'] });
+    const { receiver, catchFrameId, shotFrameId, screeners, defender, openFrameId, throughFrameId, closeFrameId } = record.actual;
+    assert.deepEqual({ receiver, catchFrameId, shotFrameId, screeners, defender, openFrameId, throughFrameId, closeFrameId }, {
+      receiver: 'o1', catchFrameId: 'catch', shotFrameId: 'release', screeners: ['o2', 'o5'], defender: 'd1',
+      openFrameId: 'start', throughFrameId: 'through', closeFrameId: 'close',
+    });
+    assert.ok(record.actual.openGapMeters > 3.7);
+    assert.ok(record.actual.closedGapMeters < 1.02);
+  });
+  for (const court of ['half', 'full']) await context.test(`accepts a mirrored ${court} court gate using a waypoint on the opening`, () => {
+    const draft = mirror(draftForGate());
+    draft.court = court;
+    draft.frames[1].actions[0].via = [{ x: 36, y: 49 }];
+    const result = checkTactic(draft, { requirements });
+    assert.equal(result.passed, true, JSON.stringify(result.issues));
+    const { crossingPointMeters } = result.checks.find(({ rule }) => rule === 'geometry.elevator-gate').actual;
+    assert.ok(crossingPointMeters[0] >= 4.8 && crossingPointMeters[0] <= 9.8);
   });
   for (const [name, mutate] of [
     ['a single screener', draft => draft.frames[2].actions.pop()],
@@ -277,11 +292,51 @@ test('elevator gate requires two distinct off-ball screeners before or with the 
     ['separate transitions', draft => draft.frames[1].actions.push(draft.frames[2].actions.pop())],
     ['a screener holding the ball', draft => { draft.frames[2].actions[1].player = 'o4'; }],
     ['screening for a different teammate', draft => { draft.frames[2].actions[1].target = 'o3'; }],
+    ['screening different defenders', draft => { draft.frames[2].actions[1].defender = 'd2'; }],
     ['screening only after the catch', draft => draft.frames[4].actions.push(...draft.frames[2].actions.splice(0))],
   ]) await context.test(`rejects ${name}`, () => {
     const draft = draftForGate();
     mutate(draft);
     diagnostics(checkTactic(draft, { requirements }), 'geometry.elevator-gate', 'catch');
+  });
+  const adjust = (draft, index, id, point) => Object.assign(draft.frames[index].players.find(player => player.id === id), point);
+  for (const [name, rule, mutate] of [
+    ['going around the pair', 'crossing', draft => { draft.frames[1].actions[0].via = [{ x: 64, y: 70 }]; }],
+    ['a pair still moving into its open positions during the crossing', 'crossing', draft => adjust(draft, 1, 'o2', { x: 61 })],
+    ['an open gate that stays open', 'closure', draft => {
+      adjust(draft, 2, 'o2', { y: 37 }); adjust(draft, 2, 'o5', { y: 59 });
+    }],
+    ['a gate moved away before closing', 'closure', draft => {
+      adjust(draft, 2, 'o2', { x: 75 }); adjust(draft, 2, 'o5', { x: 75 });
+    }],
+    ['a defender already past the gate', 'pressure', draft => adjust(draft, 2, 'd1', { x: 59 })],
+    ['a defender crossing the door before returning to the entry side', 'pressure', draft => {
+      draft.frames[2].actions.push(action('defend', 'd1', { via: [{ x: 59, y: 49 }] }));
+    }],
+    ['a receiver who returns to the entry side for the catch', 'pressure', draft => adjust(draft, 3, 'o1', { x: 78 })],
+  ]) await context.test(`rejects ${name}`, () => {
+    const draft = draftForGate();
+    mutate(draft);
+    diagnostics(checkTactic(draft, { requirements }), `geometry.elevator-${rule}`, 'close');
+  });
+  await context.test('rejects the captured false-ready path that never entered the door gap', () => {
+    const draft = draftForGate();
+    // Reproduce the captured receiver polyline and screen endpoints. The door never narrows.
+    const elevatorPoints = [
+      [[12, 88], [46, 62], [52, 62], [15, 80]], [[20, 74], [46, 66], [54, 66], [21, 68]],
+      [[44, 50], [47, 62], [55, 62], [35, 58]], [[52, 40], [47, 58], [55, 58], [54, 48]],
+      [[52, 40], [47, 58], [55, 58], [53, 46]],
+    ];
+    for (const [index, points] of elevatorPoints.entries()) {
+      for (const [actor, id] of ['o1','o2','o5','d1'].entries()) {
+        adjust(draft, index, id, { x: points[actor][0], y: points[actor][1] });
+      }
+    }
+    draft.frames[1].actions.push(...draft.frames[2].actions);
+    draft.frames[2].actions = [action('run', 'o1', { via: [{ x: 40, y: 62 }] })];
+    draft.frames[3].actions.push(...draft.frames[1].actions.slice(1));
+    const issue = diagnostics(checkTactic(draft, { requirements }), 'geometry.elevator-crossing', 'through');
+    assert.equal(issue.actual.receiver, 'o1');
   });
   await context.test('rejects a shot by a player who already had possession', () => {
     const draft = draftForGate();

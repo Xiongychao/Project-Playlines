@@ -28,6 +28,68 @@ test('rejects missing players, bad coordinates, wrong possession and duplicate m
   }
 });
 
+function elevatorDraft() {
+  const draft = plan();
+  const [opening, cut, reception] = draft.frames;
+  const path = { x: 62, y: 40 };
+  const pass = { kind: 'pass', player: 'o4', target: 'o1', defender: null, via: [], label: '4 号传给 1 号。' };
+  const shot = { kind: 'shot', player: 'o1', target: null, defender: null, via: [], label: '1 号接球投篮。' };
+  draft.title = '电梯门接球投篮';
+  opening.ball = 'o4';
+  cut.ball = 'o4';
+  cut.positions = { ...cut.positions, o1: path };
+  cut.actions = [{ kind: 'run', player: 'o1', target: null, defender: null, via: [], label: '1 号空切。' }];
+  reception.ball = 'o1';
+  reception.positions = { ...reception.positions, o1: path };
+  reception.actions = [pass];
+  const repaired = { ...draft, frames: [...draft.frames, { ...reception, ball: null, actions: [shot], title: '接球出手' }] };
+  const invalid = { ...draft, frames: [opening, cut, { ...reception, ball: null, actions: [pass, shot] }] };
+  return { invalid, repaired };
+}
+
+test('repairs a same-frame pass and shot once using the original request and bounded validation feedback', async () => {
+  const prompt = '画一个电梯门战术，要求 4 号位持球，最终由 1 号位接球投篮。';
+  const { invalid, repaired } = elevatorDraft();
+  const calls = [];
+  const result = await generatePlan(prompt, {
+    environment: { PLAYLINES_AI_API_KEY: 'local-test-only' },
+    fetcher: async (url, { body, signal }) => {
+      calls.push({ url, body: JSON.parse(body), signal });
+      return Response.json(upstreamResult(calls.length === 1 ? invalid : repaired));
+    }
+  });
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].body.input, prompt);
+  assert.equal(calls[0].signal, calls[1].signal);
+  assert.equal(calls[1].body.model, 'deepseek-flash');
+  const feedback = JSON.parse(calls[1].body.input);
+  assert.equal(feedback.request, prompt);
+  assert.deepEqual(feedback.previousDraft, invalid);
+  assert.equal(feedback.validation.path, 'frames[2].actions');
+  assert.match(feedback.validation.requirement, /接球帧.*出手帧/);
+  assert.deepEqual(result.frames.map((frame) => frame.ball), ['o4', 'o4', 'o1', null]);
+  assert.deepEqual(result.frames[2].actions.map(({ kind, player, target }) => [kind, player, target]), [['pass', 'o4', 'o1']]);
+  assert.deepEqual(result.frames[3].actions.map(({ kind, player }) => [kind, player]), [['shot', 'o1']]);
+});
+
+test('keeps the legacy HTTP error when the only repair still contains invalid ball events', async () => {
+  const { invalid } = elevatorDraft();
+  let requests = 0;
+  const response = await generationHttp(new Request('http://local.test/api/generate', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: '4 号传给 1 号接球投篮' })
+  }), {
+    address: 'legacy-repair-failure', environment: { PLAYLINES_AI_API_KEY: 'local-test-only' },
+    fetcher: async () => {
+      requests++;
+      return Response.json(upstreamResult(invalid));
+    }
+  });
+  assert.equal(requests, 2);
+  assert.equal(response.status, 502);
+  assert.deepEqual(await response.json(), { error: '模型结果缺少完整或一致的五对五战术，请重试。' });
+});
+
 test('handles missing key, incomplete response, refusal and model rate limit explicitly', async () => {
   await assert.rejects(generatePlan('测试', { environment: {}, fetcher: assert.fail }), { status: 503 });
   const environment = { PLAYLINES_AI_API_KEY: 'test-only' };
