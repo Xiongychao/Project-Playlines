@@ -743,12 +743,9 @@ async function desktop(page, context) {
     return { canceledQuestionId:first.question.id,input,version:evidenceVersion(data.current) };
   });
   await record(page,'TA-T08','selection','question-then-anchor','无锚点先问对象，选择版本和帧后用于同指令',async () => {
-    let before = (await saved(page))?.current;
-    if (!before || before.play.court !== 'half') {
-      await reset(page);
-      await send(page,f1);
-      before = (await outcome(page,'ready')).current;
-    }
+    await reset(page);
+    await send(page,f1);
+    const before = (await outcome(page,'ready')).current;
     const input = '从这里改，1 号改传给 3 号投篮。';
     await send(page,input);
     const unresolved = await outcome(page,'awaiting_coach');
