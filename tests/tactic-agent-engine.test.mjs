@@ -130,30 +130,23 @@ test('distinguishes all five clear, ambiguous and defaultable intent cases', asy
 
 test('treats a specified elevator catch-and-shoot as complete and locks the requested roles', async () => {
   const input = '画一个电梯门战术，要求 4 号位持球，最终由 1 号位接球投篮。';
-  const candidate = versioned();
-  const position = candidate.frames[0].positions;
-  const action = (kind, player, target, defender) => ({ kind, player, target, defender, label: kind });
-  const frame = (index, ball, actions, positions = position) => ({
-    ...candidate.frames[0], id: `elevator-${index}`, t: index, ball, actions, positions
-  });
-  candidate.frames = [
-    frame(0, 'o4', []),
-    frame(1, 'o4', [action('screen', 'o3', 'o1', 'd1'), action('screen', 'o5', 'o1', 'd1')], {
-      ...position, o3: { x: 60, y: 43 }, o5: { x: 60, y: 57 }
-    }),
-    frame(2, 'o1', [action('pass', 'o4', 'o1')], { ...position, o1: { x: 67, y: 50 } }),
-    frame(3, null, [action('shot', 'o1')], { ...position, o1: { x: 67, y: 50 } })
-  ];
+  const position = plan().frames[0].positions;
+  const release = { ...position, o1:{ x:67, y:50 } };
+  const candidate = { mode:'create', title:'电梯门接投', description:'4 号发起，由 1 号接投。', screeners:['o3','o5'], defender:'d1',
+    frames:[position, { ...position, o1:{ x:56, y:50 } }, { ...release, o3:{ x:60, y:43 }, o5:{ x:60, y:57 } }, release, release]
+      .map((positions, index) => ({ positions, title:`关键帧 ${index + 1}`, note:'五对五战术讲解。' })) };
   const result = await run('elevator', input, model([
     call('record_intent', intent([
       quote('elevator', '要求 4 号位持球', 'required_action', { kind: 'dribble', player: 'o4' }),
       quote('elevator', '画一个电梯门战术', 'required_action', { kind: 'screen', player: 'o4' }),
       quote('elevator', '1 号位接球投篮', 'required_action', { kind: 'shot', player: 'o1' })
-    ], [{ kind: 'essential', field: 'finish', detail: '三分还是中距离？', alternatives: ['三分', '中距离'] }])),
+    ], [{ kind: 'essential', field: 'finish', detail: '三分还是中距离？', alternatives: ['三分', '中距离'] },
+      { kind: 'essential', field: 'court', detail: '是半场还是全场？', alternatives: ['半场', '全场'] }])),
     ({ input: history, instructions, tools }) => {
       const { requirements, blocker } = JSON.parse(history.at(-1).output);
       assert.equal(blocker, null);
-      assert.deepEqual(tools.map(({ name }) => name), ['search_openings', 'check_tactic']);
+      assert.deepEqual(tools.map(({ name }) => name), ['check_tactic']);
+      assert.ok(tools[0].parameters.properties.screeners);
       assert.match(instructions, /意图已登记/);
       assert.match(instructions, /普通中距离接投/);
       assert.doesNotMatch(instructions, /record_intent/);
@@ -165,7 +158,8 @@ test('treats a specified elevator catch-and-shoot as complete and locks the requ
     }
   ]));
   assert.equal(result.status, 'ready');
-  assert.deepEqual(result.version.play.frames.map(({ ball }) => ball), ['o4', 'o4', 'o1', null]);
+  assert.deepEqual(result.version.play.frames.map(({ ball }) => ball), ['o4', 'o4', 'o4', 'o1', null]);
+  assert.deepEqual(result.version.play.frames[2].actions.map(({ kind, player }) => [kind, player]), [['screen', 'o3'], ['screen', 'o5']]);
   assert.deepEqual(result.trace.tools.map(({ name }) => name), ['record_intent', 'check_tactic']);
 });
 
