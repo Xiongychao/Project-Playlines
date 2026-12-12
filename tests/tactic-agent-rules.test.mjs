@@ -315,6 +315,56 @@ test('TA-T23 only replaces an authorized suffix and diagnoses the first transiti
   });
 });
 
+test('revised play describes its checked pass and new finish in the editor and personal library metadata', () => {
+  const source = checkTactic(highScreen()).play;
+  source.title = '高位挡拆｜5 号顺下上篮';
+  source.description = '进攻 1 号传给进攻 5 号上篮。';
+  const original = structuredClone(source);
+  const options = { source, anchor: source.frames[2], requirements: highScreenRequirements('o3') };
+  const result = checkTactic(cornerSuffix(), options);
+  assert.equal(result.passed, true);
+  assert.equal(result.play.title, '挡拆 · 进攻 1 号传给进攻 3 号，进攻 3 号投三分');
+  assert.match(result.play.description, /保留来源战术的前 3 帧。续编段进攻 1 号传给进攻 3 号，进攻 3 号投三分。/);
+  assert.deepEqual([result.play.category, result.play.court, result.play.direction], ['挡拆', 'half', 'right']);
+  assert.deepEqual(result.play.frames.slice(0, 3), original.frames.slice(0, 3));
+  assert.deepEqual(source, original);
+  diagnostics(checkTactic({ ...cornerSuffix(), title: '模型冒充的标题' }, options), 'suffix.scope', 'drive');
+});
+
+test('labeled threes use the shared court projection and reject an inside-line or non-corner release', () => {
+  const scope = createContext({ window: {} });
+  runInContext(readFileSync(new URL('../web/court.js', import.meta.url), 'utf8'), scope);
+  const replay = scope.window.PL;
+  for (const direction of ['right', 'left']) {
+    const source = checkTactic(direction === 'right' ? highScreen() : mirror(highScreen())).play;
+    const requirements = { ...highScreenRequirements('o3', direction), geometry: ['底角三分'] };
+    const setup = { source, anchor: source.frames[2], requirements };
+    const create = point => {
+      const draft = cornerSuffix();
+      if (direction === 'left') for (const frame of draft.frames) for (const player of frame.players) player.x = 100 - player.x;
+      for (const frame of draft.frames) {
+        const receiver = frame.players.find(player => player.id === 'o3');
+        [receiver.x, receiver.y] = point;
+      }
+      return draft;
+    };
+    const x = direction === 'right' ? 90 : 10;
+    const issue = diagnostics(checkTactic(create([x,88]), setup), 'geometry.three-point-release', 'corner-shot');
+    assert.equal(issue.actual.outside, false);
+    assert.ok(issue.actual.fromSideline > .9);
+    const good = checkTactic(create([x,92]), setup);
+    assert.equal(good.passed, true, JSON.stringify(good.issues));
+    const checked = good.checks.find(check => check.rule === 'geometry.three-point-release');
+    assert.equal(checked.actual.corner, true);
+    replay.projectCourtPoint([x,92], 'half').forEach((meter, index) => assert.ok(Math.abs(meter - checked.actual.positionMeters[index]) < 1e-9));
+    const arc = [direction === 'right' ? 20 : 80, 50];
+    const notCorner = diagnostics(checkTactic(create(arc), setup), 'geometry.three-point-release', 'corner-shot');
+    assert.equal(notCorner.actual.outside, true);
+    assert.equal(notCorner.actual.corner, false);
+    assert.equal(checkTactic(create(arc), { ...setup, requirements: { ...requirements, geometry: [] } }).passed, true);
+  }
+});
+
 test('F1–F4 canonical frames carry consistent possession, both baskets and an editable comparison anchor', async context => {
   const scope = createContext({ window: {} });
   for (const source of ['court.js', 'player.js']) {

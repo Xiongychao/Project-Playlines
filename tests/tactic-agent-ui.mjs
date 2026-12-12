@@ -43,7 +43,7 @@ function evidenceVersion(version) {
 function evidenceTrace(trace) {
   if (!trace) return null;
   const { durationMs, deadlineMs, modelCalls, repairs } = trace;
-  return { durationMs,deadlineMs,modelCalls,repairs,tools:(trace.tools || []).map(({ name,phase,status,durationMs,candidateId,questionId,frameId,attempt,code,rules,matches }) =>
+  return { durationMs,deadlineMs,modelCalls,repairs,modelRequests:trace.modelRequests || [],tools:(trace.tools || []).map(({ name,phase,status,durationMs,candidateId,questionId,frameId,attempt,code,rules,matches }) =>
     ({ name,phase,status,durationMs,candidateId,questionId,frameId,attempt,code,rules,matches })) };
 }
 
@@ -166,10 +166,10 @@ function verifyRoles(play, receiver, { court = 'half', direction, screen = true 
   return { court:play.court,direction:play.direction,receiver,pass,shots };
 }
 
-async function chooseAnchor(page, version) {
+async function chooseAnchor(page, version, fixedIndex) {
   const index = version.play.frames.findIndex((frame,index) => index > 0 && frame.ball === 'o1' &&
     frame.actions.some(({ kind,player }) => kind === 'dribble' && player === 'o1'));
-  const anchor = index > 0 ? index : version.play.frames.findLastIndex((frame,index) => index > 0 && frame.ball === 'o1');
+  const anchor = fixedIndex ?? (index > 0 ? index : version.play.frames.findLastIndex((frame,index) => index > 0 && frame.ball === 'o1'));
   assert.ok(anchor > 0 && anchor < version.play.frames.length - 1, '能续编的持球突破帧');
   const frame = version.play.frames[anchor];
   await hit(action(page,'frame').filter({ hasText:`${anchor + 1} · ${frame.title}` }));
@@ -575,6 +575,7 @@ async function desktop(page, context) {
       assert.deepEqual(refreshed.current,before.current);
       assert.deepEqual(refreshed.previous,before.previous);
       assert.deepEqual(refreshed.trace,before.trace);
+      assert.deepEqual(refreshed.messages,before.messages);
       const copy = await context.newPage();
       try {
         await copy.goto(new URL('#agent',origin).href);
@@ -583,7 +584,8 @@ async function desktop(page, context) {
         assert.deepEqual(after.previous,before.previous);
         assert.equal(after.view.frameId,before.view.frameId);
         assert.ok(await part(copy,'board').locator('svg').isVisible());
-        return { current:after.current.id,previous:after.previous.id,anchor:after.view.frameId,version:evidenceVersion(after.current) };
+        assert.ok(after.messages.some(({ role,text }) => role === 'user' && text === f4));
+        return { current:after.current.id,previous:after.previous.id,anchor:after.view.frameId,instruction:f4,version:evidenceVersion(after.current) };
       } finally { await copy.close(); }
       });
       await record(page,'TA-T24','F4','save-both','两版可以分别保存到个人库，并保留原帧、接球人、终结者和球权',async () => {
@@ -689,13 +691,23 @@ async function desktop(page, context) {
     assert.match(await page.locator('.agent-question').innerText(),/单回合|一条/);
     return { input,question:data.question,readyVersionCount:0 };
   });
+  let scopeSource;
   for (const decision of ['从头重排一版','保留前缀，只改后段']) {
     await record(page,'TA-T22',decision.startsWith('从头') ? 'restart' : 'keep','locked-scope', '锁定开场冲突先问，按教练选择决定是否改场型',async () => {
-      await reset(page);
-      await send(page,f1);
-      const before = (await outcome(page,'ready')).current;
-      const anchor = await chooseAnchor(page,before);
-      const input = '我想把开场换成全场。到这帧为止先锁定，后面改成 1 号传给顺下的 5 号上篮。';
+      if (!scopeSource) {
+        await reset(page);
+        await send(page,f1);
+        scopeSource = (await outcome(page,'ready')).current;
+      } else {
+        if ((await saved(page)).question) {
+          await hit(action(page,'cancel-question'));
+          await eventually(async () => assert.equal((await saved(page)).question,null));
+        }
+        await hit(action(page,'version').and(page.locator(`[data-value="${scopeSource.id}"]`)));
+      }
+      const before = scopeSource;
+      const anchor = await chooseAnchor(page,before,2);
+      const input = '我想把开场换成全场。到第三帧为止先锁定，传球和终结沿用这版。';
       await send(page,input);
       const asked = await outcome(page,'awaiting_coach');
       assert.equal(asked.question.kind,'locked_scope');
@@ -708,7 +720,7 @@ async function desktop(page, context) {
         assert.equal(data.current.play.direction,before.play.direction);
         assert.deepEqual(data.current.play.frames.slice(0,anchor.anchor+1),before.play.frames.slice(0,anchor.anchor+1));
       }
-      return { input,question:asked.question,decision,source:evidenceVersion(before),version:evidenceVersion(data.current) };
+      return { input,question:asked.question,decision,lockedFrames:3,source:evidenceVersion(before),version:evidenceVersion(data.current) };
     });
   }
 }

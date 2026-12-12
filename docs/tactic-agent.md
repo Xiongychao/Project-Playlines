@@ -10,6 +10,19 @@
 - `lib/tactic-agent-rules.mjs` 在归一化前校验五对五阵容、坐标、时序、动作、球权和已确认的战术约束。续编由服务端复制锚点及以前的完整帧，随后验证锚点与新后缀的衔接。跑位方向、底角三分等画面条件需要逐帧核对。
 - `scripts/build.mjs` 给 Node 和 Worker 提供相同的已审核开场投影。原教学库继续加载既有正式清单。构建标识同时覆盖前端资产、教学数据和 Agent 服务端代码。
 
+| 要求 | 主要实现 | 验收覆盖 |
+| --- | --- | --- |
+| TA-R01 | `web/generator.js`、`web/agent.js`、`web/agent.css` | TA-T01–T02、TA-T25、TA-T38 |
+| TA-R02 | `lib/tactic-agent.mjs` 的意图、澄清和继承 | TA-T03–T10、TA-T22、TA-T26 |
+| TA-R03 | `lib/tactic-agent.mjs` 与 `lib/tactic-agent-rules.mjs` 的服务端工具 | TA-T10–T13、TA-T18、TA-T31、TA-T33 |
+| TA-R04 | `lib/tactic-agent-rules.mjs` 的帧、动作、球权和出手校验 | TA-T03、TA-T09、TA-T13–T20、TA-T23 |
+| TA-R05 | 版本锚点、共用回放与现有个人保存入口 | TA-T08、TA-T12、TA-T20–T25、TA-T27 |
+| TA-R06 | `lib/tactic-agent-http.mjs` 签名状态与 `web/agent.js` 本机存档 | TA-T07、TA-T19、TA-T26–T30 |
+| TA-R07 | `lib/tactic-agent-http.mjs` 与引擎的调用预算、许可和限制 | TA-T10、TA-T12、TA-T31–T34 |
+| TA-R08 | 真实调用轨迹、生成依据及公开浏览器流程 | TA-T35–T37 |
+| TA-R09 | 原生成、教学、个人战术、导出与返回流程 | TA-T24、TA-T36、TA-T39–T42 |
+| TA-R10 | 构建追溯、公开发布和逐项证据 | TA-T34、TA-T37–T38、TA-T43–T44 |
+
 ## 运行与复验
 
 ```sh

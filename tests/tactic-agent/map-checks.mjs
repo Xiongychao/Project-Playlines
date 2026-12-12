@@ -52,6 +52,7 @@ solitary('13','S', [
 add('TA-T13','S',['checked_candidate_only'],[engine('10','clear','first-business-tool'), engine('31','ready','checked-business-result')]);
 solitary('18','S',[['one-repair','checks-and-published-receiver','first_issue','same_constraints','two_checks','correct_version']],engine);
 solitary('19','S',[['repeat-invalid','retain-original','one_repair','preserve_old']],engine);
+add('TA-T19','S',['visible_failure'],[engine('31','failed','diagnosable-business-error')]);
 solitary('21','S',[['branches-from-original','prefix-source-and-role-isolation','first_branch','second_branch','immutable_source','source_requirements']],engine);
 solitary('31','S', [
   ['ready','checked-business-result','ready'],['awaiting','question-only','awaiting_coach'],['failed','diagnosable-business-error','failed'],
@@ -66,6 +67,30 @@ add('TA-T33','S',['unauthorized_read'],[engine('08','unselected-anchor','request
 add('TA-T35','S',['real_search_repair'],[engine('35','actual-opening','searched-source-and-timing'),engine('18','one-repair','checks-and-published-receiver')]);
 add('TA-T35','S',['no_search_repair'],[engine('35','without-opening','no-fictional-search-or-repair')]);
 add('TA-T35','S',['summary_matches','timing_and_status'],[engine('35','actual-opening','searched-source-and-timing'),engine('35','without-opening','no-fictional-search-or-repair')]);
+
+try {
+  const log = await readFile(join(output, 'http.tap'), 'utf8');
+  const observations = log.split('\n').map((line) => line.match(/^\s*# (\{.+\})$/)?.[1]).filter(Boolean).map(JSON.parse);
+  function http(number, checkpoints, test, filter, expected) {
+    const line = log.split('\n').find((entry) => entry.startsWith('ok ') && entry.includes(test));
+    if (!line) return;
+    for (const checkpointId of checkpoints) records.push({ caseId:`TA-T${number}`, environmentId:'S', variantId:'default', checkpointId,
+      expected, actual:{ assertion:line, diagnostics:observations.filter(filter) }, status:'PASS', evidence:['http.tap'] });
+  }
+  http('28',['same_request','stale_question','cross_session'],'concurrent replay, mismatched payload', row => 'duplicated' in row,
+    '相同请求只调用模型一次，跨会话或旧问题引用返回 409');
+  http('28',['late_response'],'canceled or hung model cannot overwrite', row => 'lateRequest' in row, '迟到响应不覆盖后来的请求');
+  for (const [checkpoint, variants] of Object.entries({
+    missing_body:['missing body'],invalid_body:['invalid JSON','invalid identifier','unauthorized control','incorrect media type'],
+    invalid_reference:['invalid reference'],cross_origin:['cross-origin','cross-origin scheme','cross-origin fetch metadata'],
+    oversized:['oversized stream','excess input text'],
+  })) http('31',[checkpoint],'rejects invalid, oversized, and cross-origin', row => variants.includes(row.variant), '输入错误在模型运行前返回对应 HTTP 状态');
+  http('32',['deadline_injected'],'canceled or hung model cannot overwrite', row => 'deadlineMs' in row, '挂起模型在注入时限 ±1 秒内停止');
+  http('33',['rate_or_concurrency','quota_recovery'],'explicit rate and concurrency thresholds recover',row => 'limited' in row,
+    '并发或频率达到门槛返回 429，窗口过后恢复 200');
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error;
+}
 
 const entry = desktop('01','entry','original-route-and-return');
 const creation = desktop('03','F1','machine-and-replay');
@@ -100,7 +125,7 @@ add('TA-T25','D',['play','pause'],[desktopTransport]);
 add('TA-T25','D',['return_anchor','step_point_one','keyframe','compare_same_anchor'],[compared,desktopTransport]);
 add('TA-T25','D',['control_size','horizontal_overflow'],[controlledTransport]);
 add('TA-T26','D',['question_identity','options_and_requirements','answer_after_refresh','one_version'],[clarifies,restoredQuestion]);
-solitary('27','D',[['F4','reload-and-reopen','refresh','close_reopen','restore_both_and_anchor','restore_trace_and_replay']],desktop);
+solitary('27','D',[['F4','reload-and-reopen','refresh','close_reopen','restore_instruction','restore_both_and_anchor','restore_trace_and_replay']],desktop);
 add('TA-T28','D',['late_response'],[late]);
 solitary('28','D',[['controlled-foreign-session','retains-local','cross_session']],controlled);
 add('TA-T29','D',['cancel'],[late]);
