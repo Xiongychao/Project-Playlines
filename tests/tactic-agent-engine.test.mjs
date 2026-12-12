@@ -147,6 +147,7 @@ test('treats a specified elevator catch-and-shoot as complete and locks the requ
   const result = await run('elevator', input, model([
     call('record_intent', intent([
       quote('elevator', '要求 4 号位持球', 'required_action', { kind: 'dribble', player: 'o4' }),
+      quote('elevator', '画一个电梯门战术', 'required_action', { kind: 'screen', player: 'o4' }),
       quote('elevator', '1 号位接球投篮', 'required_action', { kind: 'shot', player: 'o1' })
     ], [{ kind: 'essential', field: 'finish', detail: '三分还是中距离？', alternatives: ['三分', '中距离'] }])),
     ({ input: history, instructions, tools }) => {
@@ -154,6 +155,7 @@ test('treats a specified elevator catch-and-shoot as complete and locks the requ
       assert.equal(blocker, null);
       assert.deepEqual(tools.map(({ name }) => name), ['search_openings', 'check_tactic']);
       assert.match(instructions, /意图已登记/);
+      assert.match(instructions, /普通中距离接投/);
       assert.doesNotMatch(instructions, /record_intent/);
       assert.equal(requirements.openingBall, 'o4');
       assert.deepEqual(requirements.geometry, ['电梯门']);
