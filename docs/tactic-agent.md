@@ -8,6 +8,7 @@
 - `api/tactic-agent.mjs` 和 `lib/tactic-agent-http.mjs` 提供同源 `POST /api/tactic-agent`。请求绑定会话、状态版本和请求 ID。签名快照带有已校验版本，可在刷新后提交所选版本和帧。同一服务实例合并重复请求，并校验过期问题、输入长度、来源、并发和频率。
 - `lib/tactic-agent.mjs` 用 `deepseek-flash` Responses 接口驱动 `record_intent`、`ask_coach`、`search_openings`、`read_revision`、`check_tactic`。一轮最多请求模型五次，第一次草稿未通过时可修一次。网页展示执行过的工具、校验结果和耗时。整轮应用截止时间为 28 秒。
 - `lib/tactic-agent-rules.mjs` 在归一化前校验五对五阵容、坐标、时序、动作、球权和已确认的战术约束。续编由服务端复制锚点及以前的完整帧，随后验证锚点与新后缀的衔接。跑位方向、底角三分等画面条件需要逐帧核对。
+- 电梯门指令指定开场持球人和接球投篮人时，Agent 锁定两项角色。校验要求接球当帧或之前有两名不同的无球队友同帧为终结者掩护，接球和出手分帧。
 - `scripts/build.mjs` 给 Node 和 Worker 提供相同的已审核开场投影。原教学库继续加载既有正式清单。构建标识同时覆盖前端资产、教学数据和 Agent 服务端代码。
 
 | 要求 | 主要实现 | 验收覆盖 |

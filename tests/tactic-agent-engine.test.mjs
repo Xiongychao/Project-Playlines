@@ -128,6 +128,42 @@ test('distinguishes all five clear, ambiguous and defaultable intent cases', asy
   });
 });
 
+test('treats a specified elevator catch-and-shoot as complete and locks the requested roles', async () => {
+  const input = '画一个电梯门战术，要求 4 号位持球，最终由 1 号位接球投篮。';
+  const candidate = versioned();
+  const position = candidate.frames[0].positions;
+  const action = (kind, player, target, defender) => ({ kind, player, target, defender, label: kind });
+  const frame = (index, ball, actions, positions = position) => ({
+    ...candidate.frames[0], id: `elevator-${index}`, t: index, ball, actions, positions
+  });
+  candidate.frames = [
+    frame(0, 'o4', []),
+    frame(1, 'o4', [action('screen', 'o3', 'o1', 'd1'), action('screen', 'o5', 'o1', 'd1')], {
+      ...position, o3: { x: 60, y: 43 }, o5: { x: 60, y: 57 }
+    }),
+    frame(2, 'o1', [action('pass', 'o4', 'o1')], { ...position, o1: { x: 67, y: 50 } }),
+    frame(3, null, [action('shot', 'o1')], { ...position, o1: { x: 67, y: 50 } })
+  ];
+  const result = await run('elevator', input, model([
+    call('record_intent', intent([
+      quote('elevator', '要求 4 号位持球', 'required_action', { kind: 'dribble', player: 'o4' }),
+      quote('elevator', '1 号位接球投篮', 'required_action', { kind: 'shot', player: 'o1' })
+    ], [{ kind: 'essential', field: 'finish', detail: '三分还是中距离？', alternatives: ['三分', '中距离'] }])),
+    ({ input: history }) => {
+      const { requirements, blocker } = JSON.parse(history.at(-1).output);
+      assert.equal(blocker, null);
+      assert.equal(requirements.openingBall, 'o4');
+      assert.deepEqual(requirements.geometry, ['电梯门']);
+      assert.deepEqual(requirements.requiredActions, [{ kind: 'shot', player: 'o1' }]);
+      assert.deepEqual(requirements.actionOrder, [{ kind: 'pass', target: 'o1' }, { kind: 'shot', player: 'o1' }]);
+      return call('check_tactic', candidate);
+    }
+  ]));
+  assert.equal(result.status, 'ready');
+  assert.deepEqual(result.version.play.frames.map(({ ball }) => ball), ['o4', 'o4', 'o1', null]);
+  assert.deepEqual(result.trace.tools.map(({ name }) => name), ['record_intent', 'check_tactic']);
+});
+
 test('misclassified records still ask the receiver, then preserve pass actor and hear a short response', async () => {
   const input = '半场，1 号突破后出球。一份记录是 2 号接球，另一份是 3 号接球。';
   const question = await run('ambiguous', input, model([

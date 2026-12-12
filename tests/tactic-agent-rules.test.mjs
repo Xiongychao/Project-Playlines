@@ -242,6 +242,69 @@ test('TA-T16 independently enforces machine-checkable requirements and leaves ge
   });
 });
 
+test('elevator gate requires two distinct off-ball screeners before or with the terminal shooter’s catch', async context => {
+  const pass = { kind: 'pass', player: 'o4', target: 'o1' };
+  const shot = { kind: 'shot', player: 'o1', finish: 'midrange' };
+  const requirements = { openingBall: 'o4', geometry: ['电梯门'], requiredActions: [pass, shot], actionOrder: [pass, shot] };
+  const draftForGate = () => {
+    const setup = { o1: [78,49], o2: [64,37], o5: [64,59], d1: [78,53] };
+    const through = { ...setup, o1: [57,48], d1: [69,48] };
+    const closed = { ...through, o2: [64,45], o5: [64,51], d1: [66,48] };
+    const screen = { target: 'o1', defender: 'd1' };
+    return {
+      mode: 'create', court: 'half', direction: 'right', title: '电梯门接投', description: '突破防守后接球投篮。',
+      category: '半场进攻', tags: ['电梯门'], frames: [
+        keyframe('start', 0, spots(setup), 'o4'),
+        keyframe('through', 1, spots(through), 'o4', [action('run', 'o1')]),
+        keyframe('close', 2, spots(closed), 'o4', [action('screen', 'o2', screen), action('screen', 'o5', screen)]),
+        keyframe('catch', 3, spots(closed), 'o1', [action(pass.kind, pass.player, { target: pass.target })]),
+        keyframe('release', 4, spots(closed), null, [action(shot.kind, shot.player, { finish: shot.finish })]),
+      ]
+    };
+  };
+  for (const gateFrame of ['close', 'catch']) await context.test(`accepts a valid gate on the ${gateFrame} frame`, () => {
+    const draft = draftForGate();
+    if (gateFrame === 'catch') draft.frames[3].actions.push(...draft.frames[2].actions.splice(0));
+    const result = checkTactic(draft, { requirements });
+    assert.equal(result.passed, true, JSON.stringify(result.issues));
+    const record = result.checks.find(({ rule }) => rule === 'geometry.elevator-gate');
+    assert.equal(record.frameId, gateFrame);
+    assert.deepEqual(record.actual, { receiver: 'o1', catchFrameId: 'catch', shotFrameId: 'release', screeners: ['o2', 'o5'] });
+  });
+  for (const [name, mutate] of [
+    ['a single screener', draft => draft.frames[2].actions.pop()],
+    ['the same screener twice', draft => { draft.frames[2].actions[1].player = 'o2'; }],
+    ['separate transitions', draft => draft.frames[1].actions.push(draft.frames[2].actions.pop())],
+    ['a screener holding the ball', draft => { draft.frames[2].actions[1].player = 'o4'; }],
+    ['screening for a different teammate', draft => { draft.frames[2].actions[1].target = 'o3'; }],
+    ['screening only after the catch', draft => draft.frames[4].actions.push(...draft.frames[2].actions.splice(0))],
+  ]) await context.test(`rejects ${name}`, () => {
+    const draft = draftForGate();
+    mutate(draft);
+    diagnostics(checkTactic(draft, { requirements }), 'geometry.elevator-gate', 'catch');
+  });
+  await context.test('rejects a shot by a player who already had possession', () => {
+    const draft = draftForGate();
+    draft.frames[3].actions = [];
+    for (const frame of draft.frames.slice(0, -1)) frame.ball = 'o1';
+    const issue = diagnostics(checkTactic(draft, { requirements: { geometry: ['电梯门'] } }), 'geometry.elevator-gate', 'release');
+    assert.equal(issue.actual.catchFrameId, null);
+  });
+  await context.test('rejects another shooter after the requested catch and shot', () => {
+    const draft = draftForGate();
+    draft.frames.splice(1, 1);
+    draft.frames.push(
+      keyframe('rebound', 5, spots(), 'o3', [action('rebound', 'o3')]),
+      keyframe('extra-catch', 6, spots(), 'o2', [action('pass', 'o3', { target: 'o2' }),
+        action('screen', 'o1', { target: 'o2', defender: 'd2' }), action('screen', 'o5', { target: 'o2', defender: 'd2' })]),
+      keyframe('extra-shot', 7, spots(), null, [action('shot', 'o2')]),
+    );
+    const issue = diagnostics(checkTactic(draft, { requirements }), 'geometry.elevator-gate', 'extra-shot');
+    assert.equal(issue.actual.receiver, 'o1');
+    assert.equal(issue.actual.shooter, 'o2');
+  });
+});
+
 function cornerSuffix(receiver = 'o3') {
   const corner = [84,90];
   const afterDrive = { o1: [57,34], o5: [79,51], [receiver]: corner };
