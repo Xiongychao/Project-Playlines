@@ -594,8 +594,9 @@ test('scope choices isolate the original branch and keep the pending question co
     ...structuredClone(proposal.frames.at(-1)), id: 'fixture-' + index, t: index, actions: []
   });
   const earlierPass = { kind: 'pass', player: 'o1', target: 'o2' };
-  const base = await run('scope-base', '半场，编排底线反切，1 号传给 2 号。', model([
+  const base = await run('scope-base', '半场，向右篮进攻，编排底线反切，1 号传给 2 号。', model([
     call('record_intent', intent([quote('scope-base', '半场', 'court', 'half'),
+      quote('scope-base', '向右篮进攻', 'direction', 'right'),
       quote('scope-base', '1 号传给 2 号', 'required_action', earlierPass)])),
     call('check_tactic', proposal)
   ]));
@@ -617,16 +618,48 @@ test('scope choices isolate the original branch and keep the pending question co
   assert.deepEqual(question.question.choices, ['从头重排一版', '保留前缀，只改后段']);
   assert.equal(question.question.requirements.court, 'half');
   assert.equal(question.question.targetRequirements.court, 'full');
+  const persisted = structuredClone(question.session);
+  // Confirmed values survive even if the signed target has compacted its quote evidence.
+  persisted.question.targetRequirements.evidence = [];
   const restarted = await run('scope-restart', '从头重排一版', model([
-    call('record_intent', intent([], [proposedIssue], 'replace_suffix')),
     ({ input: history }) => {
-      assert.equal(JSON.parse(history.at(-1).output).requirements.court, 'full');
+      const context = JSON.parse(history[0].content);
+      assert.equal(context.acceptedRequirements.court, 'full');
+      assert.equal(context.authorizedCourt, 'full');
+      return call('record_intent', intent([
+        quote('scope-base', '半场', 'court', 'half'),
+        quote('scope-restart', '从头重排一版', 'direction', 'left')
+      ], [proposedIssue], 'replace_suffix'));
+    },
+    ({ input: history }) => {
+      const { requirements } = JSON.parse(history.at(-1).output);
+      assert.equal(requirements.court, 'full');
+      assert.equal(requirements.direction, 'right');
+      return call('check_tactic', versioned());
+    },
+    ({ input: history }) => {
+      const failed = JSON.parse(history.at(-1).output);
+      assert.ok(failed.issues.some(({ rule, expected, actual }) => rule === 'constraint.court' && expected === 'full' && actual === 'half'));
       return call('check_tactic', { ...versioned(), court: 'full' });
     }
-  ]), { session: question.session, questionId: question.question.id, selection });
+  ]), { session: persisted, questionId: question.question.id, selection });
   assert.equal(restarted.status, 'ready', JSON.stringify(restarted.trace));
   assert.equal(restarted.version.play.court, 'full');
+  assert.equal(restarted.trace.repairs, 1);
   assert.deepEqual(restarted.previous, base.version);
+  const amended = await run('scope-amend', '从头重排一版，改成半场，向左篮进攻。', model([
+    call('record_intent', intent()),
+    ({ input: history }) => {
+      const { requirements } = JSON.parse(history.at(-1).output);
+      assert.equal(requirements.court, 'half');
+      assert.equal(requirements.direction, 'left');
+      assert.ok(requirements.evidence.some(({ field, quote: original }) => field === 'direction' && original === '向左篮进攻'));
+      return call('check_tactic', { ...versioned(), direction: 'left' });
+    }
+  ]), { session: question.session, questionId: question.question.id, selection });
+  assert.equal(amended.status, 'ready');
+  assert.equal(amended.version.play.court, 'half');
+  assert.equal(amended.version.play.direction, 'left');
   const keepQuestion = await run('scope-question-again', input, model([
     ({ input: history }) => {
       const context = JSON.parse(history[0].content);
