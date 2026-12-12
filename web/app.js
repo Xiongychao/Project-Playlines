@@ -160,7 +160,7 @@
     return '#'+view+(query.size?'?'+query:'');
   };
 
-  const validViews = new Set(['personal','teaching','player','editor','legend','generate']);
+  const validViews = new Set(['personal','teaching','player','editor','legend','generate','agent']);
   const navStorageKey = 'playlines-navigation-v1';
   const spaceKey = 'playlinesNavigation';
   const previews = new Map();
@@ -211,7 +211,7 @@
 
   function matchTrigger(node) {
     if (!(node instanceof HTMLElement) || !node.isConnected) return '';
-    for (const attr of ['data-menu','data-ed','data-command','data-legend-item','data-nav-home']) {
+    for (const attr of ['data-menu','data-ed','data-command','data-legend-item','data-nav-home','data-agent-edit']) {
       if (!node.hasAttribute(attr)) continue;
       const value = node.getAttribute(attr);
       const context = node.getAttribute('data-value');
@@ -291,6 +291,7 @@
     if (view === 'teaching') return '返回教学库';
     if (view === 'legend') return '返回场上标识';
     if (view === 'generate') return '返回 AI 生成';
+    if (view === 'agent') return '返回战术 Agent';
     if (view === 'editor') return '返回画板';
     if (view === 'player' && entry.route.view === 'player' && !entry.route.preview) return '返回上一战术';
     return PL.getPlay(source.route.id)?.side === 'personal' && source.route.id !== 'action-lab' ? '返回战术回放' : '返回教学回放';
@@ -308,6 +309,7 @@
     if (route.preview && route.view === 'player') {
       return PL.getDraft(route.id) ? {hash:PL.href('editor',{id:route.id}),label:'返回画板'} : null;
     }
+    if (route.view === 'agent') return {hash:'#generate',label:'返回 AI 生成'};
     if (route.view === 'legend' || (play && (play.side !== 'personal' || play.id === 'action-lab'))) {
       return {hash:PL.href('teaching',{side:play?.side === 'defense' ? 'defense' : 'offense'}),label:'返回教学库'};
     }
@@ -417,7 +419,7 @@
   function header(route) {
     const player = route.view === 'player' && (route.preview ? PL.getPreview() : PL.getPlay(route.id));
     const active = route.view === 'teaching' || route.view === 'legend' || (player && (player.side !== 'personal' || player.id === 'action-lab')) ? 'teaching' :
-      route.view === 'generate' ? 'generate' : 'personal';
+      ['generate','agent'].includes(route.view) ? 'generate' : 'personal';
     masthead.innerHTML = `<div class="topbar"><div class="topbar-inner">
       <a class="brand" href="#personal" data-route="personal" aria-label="Playlines 首页">${logo}<span>Playlines<span class="brand-period">.</span></span></a>
       <nav class="main-nav" aria-label="工作区">
@@ -487,6 +489,7 @@
       case 'personal':
       case 'teaching': renderLibrary(surface, entry); break;
       case 'generate': dispose = PL.renderGenerator?.(surface,{snapshot,reload}); break;
+      case 'agent': dispose = PL.renderTacticAgent?.(surface); break;
       case 'legend': dispose = PL.renderLegend?.(surface,{snapshot}); break;
       case 'editor':
         if (routeExists(entry)) dispose = PL.renderEditor?.(surface,{...route,snapshot,reload});

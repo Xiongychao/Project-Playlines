@@ -3,7 +3,8 @@
   "buildCommand": "node scripts/build.mjs",
   "outputDirectory": "dist",
   "functions": {
-    "api/generate.mjs": { "maxDuration": 60 }
+    "api/generate.mjs": { "maxDuration": 60 },
+    "api/tactic-agent.mjs": { "maxDuration": 60, "includeFiles": "dist/server/agent-catalog.json" }
   },
   "headers": [
     { "source": "/sw.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }

@@ -46,7 +46,10 @@
   PL.renderGenerator = (host, { snapshot, reload = false } = {}) => {
     const state = PL.clone(reload ? latest : snapshot ?? latest);
     host.innerHTML = `<div class="creator-wrap">
-      <header class="creator-head"><h1>AI 生成战术</h1><p>描述开场、跑位和终结方式，生成一份可播放、逐帧查看的五对五战术应用。</p></header>
+      <header class="creator-head creator-head-with-agent">
+        <div><h1>AI 生成战术</h1><p>描述开场、跑位和终结方式，生成一份可播放、逐帧查看的五对五战术应用。</p></div>
+        <a class="btn agent-entry" href="#agent" data-route="agent">战术 Agent</a>
+      </header>
       <div class="creator-grid">
         <section class="creator-card">
           <form class="creator-form">
