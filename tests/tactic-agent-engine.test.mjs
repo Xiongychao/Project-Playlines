@@ -605,6 +605,11 @@ test('scope choices isolate the original branch and keep the pending question co
   const input = '我想把开场换成全场。到第三帧为止先锁定，传球和终结沿用这版。';
   const invented = ['保持半场', '保留前缀但把后段改为全场', '从开场重排'];
   const proposedIssue = { kind: 'locked_scope', field: 'court', detail: '可以切换后段的场型。', alternatives: invented };
+  const repeatedScope = [
+    { kind: 'essential', field: 'scope', detail: '之前的改场需求仍需选择范围。', alternatives: invented },
+    { kind: 'conflict', field: 'court', detail: '原版是半场，但之前想改为全场。', alternatives: ['半场', '全场'] },
+    { kind: 'essential', field: 'direction', detail: '需要重新选择原版的进攻篮筐。', alternatives: ['左篮', '右篮'] }
+  ];
   const question = await run('scope-question', input, model([
     call('record_intent', intent([], [proposedIssue], 'replace_suffix')),
     ({ input: history }) => {
@@ -629,7 +634,7 @@ test('scope choices isolate the original branch and keep the pending question co
       return call('record_intent', intent([
         quote('scope-base', '半场', 'court', 'half'),
         quote('scope-restart', '从头重排一版', 'direction', 'left')
-      ], [proposedIssue], 'replace_suffix'));
+      ], [proposedIssue, ...repeatedScope], 'replace_suffix'));
     },
     ({ input: history }) => {
       const { requirements } = JSON.parse(history.at(-1).output);
@@ -683,19 +688,44 @@ test('scope choices isolate the original branch and keep the pending question co
   ]), { session: restarted.session, selection });
   assert.equal(keepQuestion.status, 'awaiting_coach');
   assert.deepEqual(keepQuestion.session.messages.slice(0, -2), restarted.session.messages);
-  const kept = await run('scope-keep', '保持半场，只调整锚点之后。', model([
+  const keepAnswer = '保留前缀，只改后段';
+  const kept = await run('scope-keep', keepAnswer, model([
     ({ input: history }) => {
       const context = JSON.parse(history[0].content);
       assert.equal(context.pendingQuestion.kind, 'locked_scope');
       assert.ok(context.history.some(({ id, text }) => id === 'scope-question-again' && text === input));
-      return call('record_intent', intent([], [proposedIssue], 'replace_suffix'));
+      return call('record_intent', intent([
+        quote('scope-question-again', '开场换成全场', 'court', 'full'),
+        quote('scope-base', '向右篮进攻', 'direction', 'right'),
+        quote('scope-keep', keepAnswer, 'direction', 'left')
+      ], [proposedIssue, ...repeatedScope], 'replace_suffix'));
     },
-    call('read_revision', selection),
+    ({ input: history }) => {
+      const { blocker, requirements } = JSON.parse(history.at(-1).output);
+      assert.equal(blocker, null);
+      assert.equal(requirements.court, 'half');
+      assert.equal(requirements.direction, 'right');
+      return call('read_revision', selection);
+    },
     call('check_tactic', { mode: 'replace_suffix', frames: versioned().frames.slice(2) })
   ]), { session: keepQuestion.session, questionId: keepQuestion.question.id, selection });
   assert.equal(kept.status, 'ready');
   assert.equal(kept.version.play.court, 'half');
   assert.deepEqual(kept.version.play.frames.slice(0, 2), base.version.play.frames.slice(0, 2));
+  for (const [field, wording] of [['receiver', '谁接球？'], ['finish', '怎样终结？']]) {
+    const other = await run('scope-keep-' + field, keepAnswer, model([
+      call('record_intent', intent([], [...repeatedScope, {
+        kind: 'essential', field, detail: wording, alternatives: []
+      }], 'replace_suffix')),
+      ({ input: history }) => {
+        const { blocker } = JSON.parse(history.at(-1).output);
+        assert.equal(blocker.field, field);
+        return call('ask_coach', { issueId: blocker.id, question: wording, choices: [] });
+      }
+    ]), { session: keepQuestion.session, questionId: keepQuestion.question.id, selection });
+    assert.equal(other.status, 'awaiting_coach');
+    assert.equal(other.question.field, field);
+  }
   const last = { versionId: base.version.id, frameId: base.version.play.frames.at(-1).id };
   const exhausted = await run('scope-last', '从这帧继续编排。', model([
     call('record_intent', intent([], [proposedIssue], 'replace_suffix')),

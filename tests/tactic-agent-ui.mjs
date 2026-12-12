@@ -731,10 +731,16 @@ async function desktop(page, context) {
     await hit(action(page,'cancel-question'));
     await eventually(async () => assert.equal((await saved(page)).question,null));
     const request = page.waitForRequest(item => item.url().endsWith('/api/tactic-agent') && item.method()==='POST');
-    await send(page,f3);
+    const input = '半场向左篮。进攻 1 号持球，直接向左篮运球上篮，全程不传球。';
+    await send(page,input);
     assert.equal((await request).postDataJSON().questionId,undefined);
     const data = await outcome(page,'ready');
-    return { canceledQuestionId:first.question.id,roles:verifyRoles(data.current.play,'o3',{ court:'full',direction:'left',screen:false }),version:evidenceVersion(data.current) };
+    assert.equal(data.current.play.court,'half');
+    assert.equal(data.current.play.direction,'left');
+    const actions = data.current.play.frames.flatMap(frame=>frame.actions);
+    assert.ok(actions.some(({ kind,player,finish }) => kind === 'shot' && player === 'o1' && finish === 'layup'));
+    assert.ok(!actions.some(({ kind }) => kind === 'pass'));
+    return { canceledQuestionId:first.question.id,input,version:evidenceVersion(data.current) };
   });
   await record(page,'TA-T08','selection','question-then-anchor','无锚点先问对象，选择版本和帧后用于同指令',async () => {
     let before = (await saved(page))?.current;
