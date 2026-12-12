@@ -554,6 +554,8 @@ test('a clear anchored replacement supersedes historical receiver and finisher w
   const patched = await run('direct-change', input, model([
     call('record_intent', intent([
       quote('direct-change', input, 'order', [movement, previousPass, previousShot]),
+      quote('direct-change', input, 'forbidden_action', { kind: 'roll', player: 'o5' }),
+      quote('direct-change', '5 号继续往里走', 'forbidden_action', movement),
       ...historical
     ], offeredConflict, 'replace_suffix')),
     ({ input: history }) => {
@@ -562,6 +564,7 @@ test('a clear anchored replacement supersedes historical receiver and finisher w
       assert.deepEqual(requirements.actionOrder, [earlier, movement, pass, shot]);
       assert.ok(!requirements.requiredActions.some(({ player, target, kind }) =>
         kind === 'pass' && target === 'o5' || kind === 'shot' && player === 'o5'));
+      assert.deepEqual(requirements.forbiddenActions, []);
       assert.ok(requirements.evidence.some((item) => item.messageId === 'direct-change' &&
         item.quote === '1 号改传底角 3 号投三分' && item.value?.finish === 'three'));
       return call('read_revision', selection);
@@ -571,6 +574,21 @@ test('a clear anchored replacement supersedes historical receiver and finisher w
   assert.equal(patched.status, 'ready', JSON.stringify(patched.trace));
   assert.deepEqual(patched.version.play.frames.slice(0, 2), base.version.play.frames.slice(0, 2));
   assert.ok(patched.trace.checks.some(({ rule, frameId }) => rule === 'geometry.three-point-release' && frameId === 'release'));
+  const clearBan = { kind: 'roll', player: 'o5' };
+  const banned = '到这帧为止别动，之后 5 号继续往里走，5 号不要顺下，1 号改传底角 3 号投三分。';
+  const retainedBan = await run('direct-ban', banned, model([
+    call('record_intent', intent([
+      quote('direct-ban', '5 号不要顺下', 'forbidden_action', clearBan),
+      quote('direct-ban', '5 号继续往里走', 'required_action', movement)
+    ], [], 'replace_suffix')),
+    ({ input: history }) => {
+      assert.deepEqual(JSON.parse(history.at(-1).output).requirements.forbiddenActions, [clearBan]);
+      return call('read_revision', selection);
+    },
+    call('check_tactic', { mode: 'replace_suffix', frames: [move, receive, release] })
+  ]), { session: base.session, selection });
+  assert.equal(retainedBan.status, 'ready', JSON.stringify(retainedBan.trace));
+  assert.ok(retainedBan.trace.checks.some(({ rule, expected }) => rule === 'constraint.forbidden' && expected.absent.kind === 'roll'));
   const scoped = await run('direct-scope', '把开场换成全场，到这帧为止别动，1 号改传底角 3 号投三分。', model([
     call('record_intent', intent(historical, offeredConflict, 'replace_suffix')),
     ({ input: history }) => call('ask_coach', {
@@ -611,7 +629,7 @@ test('scope choices isolate the original branch and keep the pending question co
     { kind: 'essential', field: 'direction', detail: '需要重新选择原版的进攻篮筐。', alternatives: ['左篮', '右篮'] }
   ];
   const question = await run('scope-question', input, model([
-    call('record_intent', intent([], [proposedIssue], 'replace_suffix')),
+    call('record_intent', intent([], [proposedIssue, repeatedScope[1]], 'replace_suffix')),
     ({ input: history }) => {
       const { blocker } = JSON.parse(history.at(-1).output);
       assert.equal(blocker.field, 'scope');
@@ -623,6 +641,16 @@ test('scope choices isolate the original branch and keep the pending question co
   assert.deepEqual(question.question.choices, ['从头重排一版', '保留前缀，只改后段']);
   assert.equal(question.question.requirements.court, 'half');
   assert.equal(question.question.targetRequirements.court, 'full');
+  assert.ok(question.question.targetRequirements.evidence.some(({ field, quote: original, value }) =>
+    field === 'court' && original === '开场换成全场' && value === 'full'));
+  const alternate = await run('scope-alternate', '我想把开场换成全场或半场。', model([
+    call('record_intent', intent([quote('scope-alternate', '开场换成全场', 'court', 'full')], [repeatedScope[1]], 'replace_suffix')),
+    ({ input: history }) => call('ask_coach', {
+      issueId: JSON.parse(history.at(-1).output).blocker.id, question: '要调整哪个范围？', choices: invented
+    })
+  ]), { session: base.session, selection });
+  assert.equal(alternate.status, 'awaiting_coach');
+  assert.equal(alternate.question.targetRequirements.court, 'half');
   const persisted = structuredClone(question.session);
   // Confirmed values survive even if the signed target has compacted its quote evidence.
   persisted.question.targetRequirements.evidence = [];
