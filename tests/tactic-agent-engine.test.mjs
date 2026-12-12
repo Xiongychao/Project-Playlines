@@ -149,9 +149,12 @@ test('treats a specified elevator catch-and-shoot as complete and locks the requ
       quote('elevator', '要求 4 号位持球', 'required_action', { kind: 'dribble', player: 'o4' }),
       quote('elevator', '1 号位接球投篮', 'required_action', { kind: 'shot', player: 'o1' })
     ], [{ kind: 'essential', field: 'finish', detail: '三分还是中距离？', alternatives: ['三分', '中距离'] }])),
-    ({ input: history }) => {
+    ({ input: history, instructions, tools }) => {
       const { requirements, blocker } = JSON.parse(history.at(-1).output);
       assert.equal(blocker, null);
+      assert.deepEqual(tools.map(({ name }) => name), ['search_openings', 'check_tactic']);
+      assert.match(instructions, /意图已登记/);
+      assert.doesNotMatch(instructions, /record_intent/);
       assert.equal(requirements.openingBall, 'o4');
       assert.deepEqual(requirements.geometry, ['电梯门']);
       assert.deepEqual(requirements.requiredActions, [{ kind: 'shot', player: 'o1' }]);
