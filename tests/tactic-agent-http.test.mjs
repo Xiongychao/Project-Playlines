@@ -122,3 +122,43 @@ test('TA-T33: explicit rate and concurrency thresholds recover', async (t) => {
   assert.equal(recovered.code, 200);
   t.diagnostic(JSON.stringify({ concurrent:concurrent.code, limited:limited.code, recovered:recovered.code }));
 });
+
+test('TA-T07: canceling a question retains visible history and closes its model context', async (t) => {
+  const http = makeAgentHttp();
+  const ambiguous = '半场挡拆，1 号突破后传球。一份记录是 4 号接球上篮，另一份是 5 号接球上篮。';
+  let count = 0;
+  const answerTool = (name, args) => Response.json({ status:'completed', output:[{
+    type:'function_call', name, call_id:`question-call-${count}`, arguments:JSON.stringify(args),
+  }] });
+  const fetcher = async (_url, request) => {
+    const payload = JSON.parse(request.body);
+    count++;
+    if (count === 1) return answerTool('record_intent', { operation:'create', constraints:[], assumptions:[], unresolved:[] });
+    const issueId = JSON.parse(payload.input.at(-1).output).blocker.id;
+    return answerTool('ask_coach', { issueId, question:'请选择其中一份？', choices:['4 号','5 号'] });
+  };
+  const { data: waiting } = await send(http, { ...base, input:ambiguous }, { fetcher });
+  assert.equal(waiting.status,'awaiting_coach');
+  assert.equal(waiting.question.field,'receiver');
+  assert.match(waiting.question.text,/接球|传给/);
+  const { data: canceled } = await send(http, { sessionId:base.sessionId, requestId:'cancel-1',
+    stateRevision:waiting.stateRevision, stateToken:waiting.stateToken, questionId:waiting.question.id, action:'cancel_question' });
+  assert.equal(canceled.status,'canceled');
+  assert.deepEqual(canceled.messages, waiting.messages);
+  const oldAnswer = await send(http, { ...base, requestId:'old-answer', stateRevision:canceled.stateRevision,
+    stateToken:canceled.stateToken, input:'5 号', questionId:waiting.question.id });
+  assert.equal(oldAnswer.code,409);
+  let modelContext;
+  const { data: next } = await send(http, { ...base, requestId:'new-instruction', stateRevision:canceled.stateRevision,
+    stateToken:canceled.stateToken }, { fetcher:async (_url, request) => {
+      const payload = JSON.parse(request.body);
+      modelContext = JSON.parse(payload.input[0].content);
+      return badModel();
+    } });
+  assert.equal(next.status,'failed');
+  assert.equal(next.messages.length,waiting.messages.length + 2);
+  assert.deepEqual(modelContext.history, []);
+  assert.equal(modelContext.pendingQuestion,null);
+  assert.equal(modelContext.current.text,input);
+  t.diagnostic(JSON.stringify({ oldQuestionStatus:oldAnswer.code, visibleMessages:canceled.messages.length, newModelHistory:0 }));
+});

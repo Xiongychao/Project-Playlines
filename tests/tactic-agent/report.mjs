@@ -91,13 +91,15 @@ for (const item of matrix) for (const environmentId of item.environments) {
   const variants = mobile ? ['portrait','landscape'] : ['default'];
   const checkpoints = checks[item.caseId.slice(-2)];
   const fallback = candidate.blockers?.[environmentId] ?? '本候选缺少此检查的实测证据。';
+  const blockerEvidence = candidate.blockerEvidence?.[environmentId] ?? [];
+  for (const proof of blockerEvidence) await readFile(resolve(output, proof));
   const records = variants.flatMap((variant) => checkpoints.map((checkpointId) => {
     const descriptor = { caseId:item.caseId, environmentId, variantId:variant, checkpointId };
     const id = key(descriptor);
     const actual = observed.get(id);
     observed.delete(id);
     return { ...descriptor, requirements:item.requirements, expected:item.description,
-      actual:fallback, status:'BLOCKED', evidence:[], ...actual };
+      actual:fallback, status:'BLOCKED', evidence:blockerEvidence, ...actual };
   }));
   const status = records.some((record) => record.status === 'FAIL') ? 'FAIL' :
     records.every((record) => record.status === 'PASS') ? 'PASS' : 'BLOCKED';

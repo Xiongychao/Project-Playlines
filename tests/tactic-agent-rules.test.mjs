@@ -51,6 +51,11 @@ function mirror(proposal) {
   return proposal;
 }
 
+function packPositions(frame) {
+  frame.positions = frame.players.flatMap(({ x, y }) => [x, y]);
+  delete frame.players;
+}
+
 function diagnostics(result, rule, frameId) {
   assert.equal(result.passed, false);
   assert.equal(result.play, undefined);
@@ -160,6 +165,19 @@ test('TA-T14 validates independent structural variants before normalization', as
     mutate(draft);
     const issue = diagnostics(checkTactic(draft), rule, frame);
     observe('TA-T14', name, 'rejected', { rule, frame }, issue);
+  });
+  for (const [name, rule, mutate] of [
+    ['packed 18 coordinates', 'frame.roster', positions => positions.splice(18)],
+    ['packed 21 coordinates', 'frame.roster', positions => positions.push(1)],
+    ['packed nonfinite value', 'frame.coordinates', positions => { positions[0] = Number.NaN; }],
+    ['packed out of range', 'frame.coordinates', positions => { positions[19] = 101; }],
+    ['packed coordinate string', 'frame.coordinates', positions => { positions[12] = '50'; }],
+  ]) await context.test(name, () => {
+    const draft = highScreen();
+    packPositions(draft.frames[1]);
+    mutate(draft.frames[1].positions);
+    const issue = diagnostics(checkTactic(draft), rule, 'screen');
+    observe('TA-T14', name, 'rejected', { rule, frame: 'screen' }, issue);
   });
 });
 
@@ -303,6 +321,25 @@ test('F1–F4 canonical frames carry consistent possession, both baskets and an 
     runInContext(readFileSync(new URL(`../web/${source}`, import.meta.url), 'utf8'), scope);
   }
   const { PL } = scope.window;
+  await context.test('packed coordinate vectors and named positions compile identically for new plans and suffixes', () => {
+    const draft = highScreen();
+    const packed = structuredClone(draft);
+    packed.frames.forEach(packPositions);
+    for (const frame of draft.frames) {
+      frame.positions = Object.fromEntries(frame.players.map(({ id, x, y }) => [id, { x, y }]));
+      delete frame.players;
+    }
+    const checked = checkTactic(draft, { requirements: highScreenRequirements() });
+    assert.equal(checked.passed, true);
+    assert.deepEqual(checkTactic(packed, { requirements: highScreenRequirements() }), checked);
+    const unpackedSuffix = cornerSuffix();
+    const packedSuffix = structuredClone(unpackedSuffix);
+    packedSuffix.frames.forEach(packPositions);
+    const context = { source: checked.play, anchor: checked.play.frames[2], requirements: highScreenRequirements('o3') };
+    const revised = checkTactic(unpackedSuffix, context);
+    assert.equal(revised.passed, true);
+    assert.deepEqual(checkTactic(packedSuffix, context), revised);
+  });
   for (const direction of ['right', 'left']) await context.test(`F1 half-court normalizer and shared playback ${direction}`, () => {
     const draft = direction === 'left' ? mirror(highScreen()) : highScreen();
     const result = checkTactic(draft, { requirements: highScreenRequirements('o5', direction) });

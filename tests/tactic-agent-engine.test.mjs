@@ -139,10 +139,11 @@ test('misclassified records still ask the receiver, then preserve pass actor and
       assert.equal(tool_choice.name, 'ask_coach');
       const intentOutput = JSON.parse(history.at(-1).output);
       assert.equal(intentOutput.blocker.field, 'receiver');
-      return call('ask_coach', { issueId: intentOutput.blocker.id, question: '该让谁接 1 号传球？', choices: ['2 号', '3 号'] });
+      return call('ask_coach', { issueId: intentOutput.blocker.id, question: '这次要按哪一份来编排？', choices: ['2 号', '3 号'] });
     }
   ]));
   assert.equal(question.status, 'awaiting_coach');
+  assert.match(question.question.text, /接球|传给/);
   assert.deepEqual(question.question.choices, ['2 号', '3 号']);
   assert.equal(question.session.requirements.court, 'half');
   observe('TA-T10', 'awaiting', 'stop-after-question', 'Record intent then ask one receiver question and stop', question.trace.tools);
@@ -198,6 +199,34 @@ test('waits once per request and stops after two unresolved answers', async () =
   observe('TA-T32', 'clarification-limit', 'single-active-question-and-two-replies', 'First request and first unresolved reply have one distinct question each. Second unresolved reply terminates.', {
     firstQuestion: first.question.id, nextQuestion: second.question.id, final: third.code, calls: third.trace.modelCalls
   });
+});
+
+test('a cancelled issue remains visible but cannot enter the next prompt or authorize an old quote', async () => {
+  const oldMessages = [
+    { id: 'cancelled-turn', role: 'user', text: '原来考虑 2 号或 3 号接球。' },
+    { id: 'assistant-cancelled-turn', role: 'assistant', text: '请确认由谁接球。' }
+  ];
+  const session = { stateRevision: 2, messages: oldMessages, question: null, versions: [], requirements: {},
+    contextBoundaryId: oldMessages.at(-1).id };
+  const outcome = await run('after-cancel', '半场，1 号传给 2 号。', model([
+    ({ input }) => {
+      assert.deepEqual(JSON.parse(input[0].content).history, []);
+      return call('record_intent', intent([
+        quote('cancelled-turn', '原来考虑 2 号或 3 号接球', 'required_action', { kind: 'pass', player: 'o1', target: 'o3' })
+      ]));
+    },
+    ({ input }) => {
+      assert.equal(JSON.parse(input.at(-1).output).code, 'UNSUPPORTED_QUOTE');
+      return call('record_intent', intent([
+        quote('after-cancel', '1 号传给 2 号', 'required_action', { kind: 'pass', player: 'o1', target: 'o2' })
+      ]));
+    },
+    call('check_tactic', versioned())
+  ]), { session });
+  assert.equal(outcome.status, 'ready');
+  assert.deepEqual(outcome.session.messages.slice(0, 2), oldMessages);
+  assert.equal(outcome.session.question, null);
+  assert.equal(outcome.version.play.frames.at(-1).ball, 'o2');
 });
 
 test('blocks early or unregistered tools, repairs once with the locked pass requirement', async () => {
@@ -258,6 +287,10 @@ test('uses at most five calls and the active deadline also stops a non-cooperati
   assert.equal(timeout.trace.modelCalls, 1);
   assert.ok(performance.now() - t < 1025);
   assert.ok(traces.some((trace) => trace.modelCalls === 1));
+  assert.deepEqual(Object.keys(timeout.trace.modelRequests[0]).sort(), ['durationMs', 'phase', 'status']);
+  assert.equal(timeout.trace.modelRequests[0].phase, 'intent');
+  assert.equal(timeout.trace.modelRequests[0].status, 'timed_out');
+  assert.ok(timeout.trace.modelRequests[0].durationMs > 0);
   observe('TA-T32', 'model-budget', 'five-call-ceiling', 'No sixth call under repeated tools', { code: result.code, calls: result.trace.modelCalls });
   observe('TA-T32', 'hung-fetch', 'active-deadline', 'Hung uncooperative model returns failure within the injected deadline tolerance', {
     code: timeout.code, calls: timeout.trace.modelCalls, deadlineMs: timeout.trace.deadlineMs, durationMs: timeout.trace.durationMs
@@ -294,8 +327,11 @@ test('a suffix change expressed through ordering replaces prior receiver and fin
       call('record_intent', intent([quote(id, input, 'order', order(receiver))], [], 'replace_suffix')),
       call('read_revision', selection),
       call('check_tactic', { mode: 'replace_suffix', sourceVersionId: 'unapproved', frames: replacement }),
-      ({ input: history }) => {
+      ({ input: history, tools }) => {
         assert.equal(JSON.parse(history.at(-1).output).code, 'UNAUTHORIZED_DRAFT_FIELDS');
+        const schema = tools.find(({ name }) => name === 'check_tactic').parameters;
+        assert.deepEqual(Object.keys(schema.properties), ['mode', 'frames']);
+        assert.deepEqual(schema.properties.mode.enum, ['replace_suffix']);
         return call('check_tactic', { mode: 'replace_suffix', frames: replacement });
       }
     ]), { session: prior.session, selection });
@@ -319,6 +355,99 @@ test('a suffix change expressed through ordering replaces prior receiver and fin
     source: prior.previous.id, frame: prior.version.anchorFrameId, tool: prior.trace.tools.find(({ name }) => name === 'read_revision')
   });
   observe('TA-T23', 'change-source-in-suffix', 'rejected-before-check', 'Extra source field rejected and original remains exact', prior.trace.tools.filter(({ name }) => name === 'check_tactic'));
+});
+
+test('anchored intent rejects falsely inferred dribble but accepts it after a requested pass', async () => {
+  const base = await run('move-base', '编排底线反切，1 号传给 2 号。', model([
+    call('record_intent', intent()),
+    ({ tools }) => {
+      const schema = tools.find(({ name }) => name === 'check_tactic').parameters;
+      assert.deepEqual(schema.properties.mode.enum, ['create']);
+      assert.ok(schema.properties.court);
+      return call('check_tactic', versioned());
+    }
+  ]));
+  assert.equal(base.status, 'ready');
+  const selection = { versionId: base.version.id, frameId: base.version.play.frames[1].id };
+  const input = '到这帧为止别动，5 号继续往里走，1 号传给 2 号。';
+  const pass = { kind: 'pass', player: 'o1', target: 'o2' };
+  const movement = { kind: 'run', player: 'o5' };
+  const wrong = { kind: 'dribble', player: 'o5' };
+  const [receive] = versioned().frames.slice(2);
+  const moved = { ...structuredClone(receive), id: 'off-ball-movement', ball: 'o1',
+    actions: [{ ...movement, label: '无球向里移动。' }] };
+  moved.positions.o5 = { x: 52, y: 38 };
+  const receiveAfterMove = { ...receive, t: 3, positions: moved.positions };
+  const revised = await run('move-revision', input, model([
+    call('record_intent', intent([quote('move-revision', input, 'order', [wrong, pass])], [], 'replace_suffix')),
+    ({ input: history }) => {
+      assert.equal(JSON.parse(history.at(-1).output).code, 'INTENT_BALL_CONTEXT');
+      return call('record_intent', intent([quote('move-revision', input, 'order', [movement, pass])], [], 'replace_suffix'));
+    },
+    call('read_revision', selection),
+    call('check_tactic', { mode: 'replace_suffix', frames: [moved, receiveAfterMove] })
+  ]), { session: base.session, selection });
+  assert.equal(revised.status, 'ready', JSON.stringify(revised.trace));
+  assert.equal(revised.trace.repairs, 0);
+  assert.deepEqual(revised.version.requirements.actionOrder, [movement, pass]);
+  assert.deepEqual(revised.version.play.frames.slice(0, 2), base.version.play.frames.slice(0, 2));
+  const dribble = { kind: 'dribble', player: 'o2' };
+  const allowed = '到这帧为止别动，1 号传给 2 号，2 号继续往里走并运球。';
+  const finish = { ...structuredClone(receive), id: 'receiver-dribbles', t: 3,
+    positions: { ...receive.positions, o2: { x: 82, y: 72 } },
+    actions: [{ ...dribble, label: '接球后运球向里。' }] };
+  const explicit = await run('move-with-ball', allowed, model([
+    call('record_intent', intent([quote('move-with-ball', allowed, 'order', [pass, dribble])], [], 'replace_suffix')),
+    call('read_revision', selection),
+    call('check_tactic', { mode: 'replace_suffix', frames: [receive, finish] })
+  ]), { session: base.session, selection });
+  assert.equal(explicit.status, 'ready', JSON.stringify(explicit.trace));
+  assert.deepEqual(explicit.version.requirements.actionOrder, [pass, dribble]);
+});
+
+test('scope clarification exposes only supported operations and honors a free-text keep reply', async () => {
+  const proposal = versioned();
+  for (let index = 3; index < 7; index += 1) proposal.frames.push({
+    ...structuredClone(proposal.frames.at(-1)), id: 'fixture-' + index, t: index, actions: []
+  });
+  const base = await run('scope-base', '编排底线反切，1 号传给 2 号。', model([
+    call('record_intent', intent()),
+    call('check_tactic', proposal)
+  ]));
+  assert.equal(base.status, 'ready');
+  const selection = { versionId: base.version.id, frameId: base.version.play.frames[1].id };
+  const input = '到这帧为止别动，但把半场改成全场。';
+  const invented = ['保持半场', '保留前缀但把后段改为全场', '从开场重排'];
+  const proposedIssue = { kind: 'locked_scope', field: 'court', detail: '可以切换后段的场型。', alternatives: invented };
+  const question = await run('scope-question', input, model([
+    call('record_intent', intent([quote('scope-question', input, 'court', 'full')], [proposedIssue], 'replace_suffix')),
+    ({ input: history }) => {
+      const { blocker } = JSON.parse(history.at(-1).output);
+      assert.equal(blocker.field, 'scope');
+      assert.match(blocker.detail, /整套球场设置/u);
+      return call('ask_coach', { issueId: blocker.id, question: '你希望改到哪个范围？', choices: invented });
+    }
+  ]), { session: base.session, selection });
+  assert.equal(question.status, 'awaiting_coach');
+  assert.deepEqual(question.question.choices, ['从头重排一版', '保留前缀，只改后段']);
+  const kept = await run('scope-keep', '保持半场，只调整锚点之后。', model([
+    call('record_intent', intent([], [proposedIssue], 'replace_suffix')),
+    call('read_revision', selection),
+    call('check_tactic', { mode: 'replace_suffix', frames: versioned().frames.slice(2) })
+  ]), { session: question.session, questionId: question.question.id, selection });
+  assert.equal(kept.status, 'ready');
+  assert.equal(kept.version.play.court, 'half');
+  assert.deepEqual(kept.version.play.frames.slice(0, 2), base.version.play.frames.slice(0, 2));
+  const last = { versionId: base.version.id, frameId: base.version.play.frames.at(-1).id };
+  const exhausted = await run('scope-last', '从这帧继续编排。', model([
+    call('record_intent', intent([], [proposedIssue], 'replace_suffix')),
+    ({ input: history }) => call('ask_coach', {
+      issueId: JSON.parse(history.at(-1).output).blocker.id, question: '要改到哪里？', choices: invented
+    })
+  ]), { session: base.session, selection: last });
+  assert.equal(exhausted.status, 'awaiting_coach');
+  assert.match(exhausted.question.detail, /第七帧/u);
+  assert.deepEqual(exhausted.question.choices, ['改选更早的关键帧', '从头重排一版']);
 });
 
 test('requires a concrete frame for anchored text and records only actually invoked opening searches', async () => {

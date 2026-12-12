@@ -16,9 +16,16 @@ const hit = locator => mobile ? locator.tap() : locator.click();
 const environment = process.env.PLAYLINES_TA_ENV || (mode === 'live' ? 'D' : `local-chromium-${view}`);
 const output = process.env.PLAYLINES_QA_OUT || 'test-results/tactic-agent/browser';
 const suffix = mode === 'live' ? environment : `controlled-${view}`;
+const selectedCases = new Set((process.env.PLAYLINES_TA_CASES || '').split(',').map(value=>value.trim()).filter(Boolean));
+if (['TA-T20','TA-T24','TA-T25','TA-T27'].some(caseId=>selectedCases.has(caseId))) {
+  selectedCases.add('TA-T03');
+  selectedCases.add('TA-T20');
+}
+const selected = caseId => mode !== 'live' || !selectedCases.size || selectedCases.has(caseId);
 const rows = [];
 const storage = 'playlines-tactic-agent-v1';
 let browserVersion;
+const observations = new WeakMap();
 const f1 = '排一个半场高位挡拆，5 号给 1 号掩护。1 号往右突破，自己别投，传给顺下的 5 号上篮。';
 const f2 = '半场挡拆，5 号给 1 号掩护，1 号突破后出球。一份记录是 4 号接球上篮，另一份是 5 号接球上篮。';
 const f3 = '全场向左篮打反击，1 号从后场长传给沿边路前插的 3 号，3 号接球上篮。';
@@ -41,8 +48,11 @@ function evidenceTrace(trace) {
 }
 
 async function record(page, caseId, variantId, checkpointId, expected, check) {
+  if (!selected(caseId)) return { status:'SKIPPED' };
   const name = `${suffix}-${caseId}-${variantId}-${checkpointId}`;
   const row = { caseId, variantId, checkpointId, environmentId:environment, expected, mode, viewport, browser:browserVersion, evidence:[] };
+  const observed = observations.get(page);
+  const since = observed?.turns.length || 0;
   try {
     const artifact = async label => {
       const file = `${name}-${label}.png`;
@@ -53,8 +63,13 @@ async function record(page, caseId, variantId, checkpointId, expected, check) {
     row.actual = await check(artifact);
     row.status = 'PASS';
   } catch (error) {
-    row.actual = { error:error.message, url:page.url() };
+    row.actual = { error:error.message, url:page.url(), agent:await pageDiagnostic(page) };
     row.status = 'FAIL';
+  }
+  const turns = observed?.turns.slice(since) || [];
+  if (turns.length) {
+    await Promise.race([Promise.allSettled(turns.map(turn=>turn.read)),new Promise(resolve=>setTimeout(resolve,500))]);
+    row.responses = turns.map(({ observation }) => observation);
   }
   const file = `${name}.png`;
   try { await page.screenshot({ path:join(output,file), fullPage:true }); row.evidence.push(file); } catch {}
@@ -63,7 +78,51 @@ async function record(page, caseId, variantId, checkpointId, expected, check) {
   return row;
 }
 
+async function pageDiagnostic(page) {
+  try {
+    const data = await saved(page);
+    if (!data) return null;
+    return { revision:data.stateRevision, pending:Boolean(data.pending), pendingAction:data.pending?.action || null,
+      question:data.question ? { id:data.question.id,kind:data.question.kind,field:data.question.field } : null,
+      version:data.current ? { id:data.current.id,frameCount:data.current.play.frames.length,anchor:data.current.anchorFrameId || null } : null,
+      selectedFrame:data.view?.frameId, time:data.view?.t, noticeTone:data.notice?.tone, trace:evidenceTrace(data.trace) };
+  } catch { return null; }
+}
+
+function observeRequests(page) {
+  const turns = [];
+  const requests = new WeakMap();
+  observations.set(page,{ turns });
+  page.on('request',request => {
+    if (request.method() !== 'POST' || new URL(request.url()).pathname !== new URL('api/tactic-agent',origin).pathname) return;
+    const requestData = request.postDataJSON();
+    const turn = { started:performance.now(), requestId:requestData.requestId, sessionId:requestData.sessionId,
+      observation:{ action:requestData.action ?? 'turn',revisionSent:requestData.stateRevision,
+        hasQuestion:Boolean(requestData.questionId), selection:requestData.selection || null } };
+    turns.push(turn);
+    requests.set(request,turn);
+  });
+  page.on('requestfailed',request => {
+    const turn = requests.get(request);
+    if (turn) Object.assign(turn.observation,{ transport:request.failure()?.errorText, elapsedMs:Math.round(performance.now() - turn.started) });
+  });
+  page.on('response',response => {
+    const turn = requests.get(response.request());
+    if (!turn) return;
+    Object.assign(turn.observation,{ httpStatus:response.status(), elapsedMs:Math.round(performance.now() - turn.started) });
+    turn.read = response.json().then(data => {
+      const identity = { requestMatches:data.requestId === turn.requestId,sessionMatches:data.sessionId === turn.sessionId };
+      Object.assign(turn.observation,{ status:data.status, code:data.code, stage:data.stage, revisionReceived:data.stateRevision, ...identity });
+      if (identity.requestMatches && identity.sessionMatches) {
+        turn.observation.trace = evidenceTrace(data.trace);
+        turn.observation.issues = (data.issues || []).slice(0,8).map(({ rule,frameId }) => ({ rule,frameId }));
+      }
+    }).catch(() => { turn.observation.bodyUnavailable = true; });
+  });
+}
+
 function blocked(caseId, variantId, checkpointId, expected, reason) {
+  if (!selected(caseId)) return;
   rows.push({ caseId, variantId, checkpointId, environmentId:environment, expected, mode, actual:{ reason }, status:'BLOCKED', evidence:[] });
 }
 
@@ -222,6 +281,7 @@ async function attachFake(context) {
       const gate = Promise.withResolvers();
       pending.set(body.requestId,gate);
       await gate.promise;
+      pending.delete(body.requestId);
     }
     const fulfill = async (data,status) => {
       try { await route.fulfill({ json:{ ...identity,...data },status }); } catch (error) {
@@ -232,6 +292,8 @@ async function attachFake(context) {
     if (body.input.startsWith('受控网络')) return route.abort('connectionfailed');
     if (body.input.startsWith('受控用量')) return fulfill({ status:'failed',stateRevision:body.stateRevision,
       stage:'quota',error:'战术 Agent 请求过多，请稍后重试。' },429);
+    if (body.input.startsWith('受控异会话')) return fulfill({ status:'ready',sessionId:`other-${body.sessionId}`,
+      version:{ id:'foreign-version-fixture',play:fixture('o4'),requirements,trace:trace(['record_intent','check_tactic']) } });
     if (body.input === f2) return fulfill({ status:'awaiting_coach',requirements,trace:trace(['record_intent','ask_coach']),
       question:{ id:`q-${body.requestId}`,text:'这版由 4 号还是 5 号接球？',choices:['4 号','5 号'] } });
     if (body.input.startsWith('受控失败')) return fulfill({ status:'failed',stage:'check',error:'校验阶段没有通过，保留上一版。',
@@ -253,13 +315,49 @@ async function attachFake(context) {
 async function controlled(page, context) {
   const { seen,pending,releaseAll } = await attachFake(context);
   try {
-    await enter(page);
+    await record(page,'TA-T01','controlled-workspace','entry-states','从旧入口进入，能看到处理、上一版、待答和通过状态，也能返回',async shot => {
+      await enter(page);
+      assert.ok(await part(page,'input').isVisible());
+      assert.ok(await part(page,'send').isVisible());
+      assert.ok(await page.getByRole('button',{ name:'返回 AI 生成',exact:true }).isVisible());
+      await send(page,f1);
+      const original = await outcome(page,'ready');
+      assert.match(await part(page,'status').innerText(),/校验通过/);
+      await shot('ready');
+      const heldInput = '受控刷新：下一轮正在编排时仍可操作旧版';
+      await send(page,heldInput);
+      await eventually(async () => assert.ok(pending.has(seen.at(-1).requestId)));
+      const held = seen.at(-1);
+      assert.match(await part(page,'status').innerText(),/正在处理/);
+      assert.ok((await part(page,'status').innerText()).includes(heldInput));
+      assert.equal(await part(page,'replay').getAttribute('data-version-id'),original.current.id);
+      await hit(action(page,'step-forward'));
+      assert.equal(Number(await part(page,'range').inputValue()),.1);
+      await shot('pending-with-prior-replay');
+      pending.get(held.requestId).resolve();
+      await outcome(page,'ready',{ previousId:original.current.id });
+      await send(page,f2);
+      const awaiting = await outcome(page,'awaiting_coach');
+      assert.equal(await page.locator('[data-question-id]').count(),1);
+      assert.equal(await action(page,'answer').count(),2);
+      assert.equal(await action(page,'version').count(),2);
+      await shot('question-and-two-versions');
+      await hit(page.getByRole('button',{ name:'返回 AI 生成',exact:true }));
+      await navHash(page,'#generate');
+      assert.ok(await page.getByRole('button',{ name:'查看离线示例',exact:true }).isVisible());
+      await page.evaluate(() => history.forward());
+      await navHash(page,'#agent');
+      assert.equal(await page.locator('[data-question-id]').getAttribute('data-question-id'),awaiting.question.id);
+      await reset(page);
+      return { ready:true,pendingStep:.1,questionId:awaiting.question.id,replayVersions:2,legacyEntryAvailable:true };
+    });
+    const priorRequests = seen.length;
     for (const [label,text] of [['empty',''],['whitespace','  ']]) {
       await record(page,'TA-T02',`controlled-${label}`,label,'空白输入不发请求',async () => {
         await send(page,text);
         await eventually(async () => assert.match(await part(page,'status').innerText(),/请输入/));
-        assert.equal(seen.length,0);
-        return { text,requests:seen.length };
+        assert.equal(seen.length,priorRequests);
+        return { text,requests:seen.length-priorRequests };
       });
     }
     await send(page,f2);
@@ -322,6 +420,18 @@ async function controlled(page, context) {
       assert.equal((await saved(page)).current.id,fresh.current.id);
       assert.equal(await part(page,'replay').getAttribute('data-version-id'),fresh.current.id);
       return { stopped:obsolete.requestId,current:fresh.current.id,lateDecoded:true };
+    });
+    await record(page,'TA-T28','controlled-foreign-session','retains-local','相同请求 ID 的异会话响应无法改写本会话',async () => {
+      const before = await saved(page);
+      await send(page,'受控异会话：模拟返回别的会话结果');
+      const after = await outcome(page,'failed');
+      assert.equal(after.sessionId,before.sessionId);
+      assert.equal(after.stateRevision,before.stateRevision);
+      assert.deepEqual(after.current,before.current);
+      assert.deepEqual(after.previous,before.previous);
+      assert.ok(after.stateToken === before.stateToken,'The stored token stayed the same');
+      assert.match(await part(page,'status').innerText(),/当前会话不一致/);
+      return { revision:after.stateRevision,version:after.current.id,sessionUnchanged:true,tokenUnchanged:true };
     });
     await record(page,'TA-T29','controlled-refresh','manual-retry', '刷新不自动重发，保持输入和可播结果',async () => {
       const before = (await saved(page)).current.id;
@@ -487,19 +597,25 @@ async function desktop(page, context) {
       });
     }
   } else blocked('TA-T20','F4','prefix-and-comparison','新旧锚点一致','F1 尚无可继续的正式回放');
-  await record(page,'TA-T04','F2','question-and-choice','一次提问，两选项，答 5 号仍继承 5 给 1 掩护',async () => {
+  await record(page,'TA-T04','F2','question-and-choice','一次提问，两选项，答 5 号仍继承 5 给 1 掩护',async shot => {
     await page.goto(new URL('#agent',origin).href);
     await reset(page);
     await send(page,f2);
     const asked = await outcome(page,'awaiting_coach');
     assert.equal(await page.locator('[data-question-id]').count(),1);
-    assert.match(asked.question.text,/接球|传给/);
-    assert.ok(asked.question.choices.some(text=>/4\s*号/.test(text)) && asked.question.choices.some(text=>/5\s*号/.test(text)));
+    assert.equal(asked.question.field,'receiver');
+    assert.match(await page.locator('.agent-question').innerText(),/接球|传给/);
+    const fifth = asked.question.choices.find(text=>/5\s*号/.test(text));
+    assert.ok(asked.question.choices.some(text=>/4\s*号/.test(text)) && fifth);
+    await shot('initial-question');
     await page.reload();
     assert.equal(await page.locator('[data-question-id]').getAttribute('data-question-id'),asked.question.id);
-    await send(page,'5 号');
+    assert.deepEqual((await saved(page)).requirements,asked.requirements);
+    await shot('same-question-after-refresh');
+    await hit(page.locator('.agent-question').getByRole('button',{ name:fifth,exact:true }));
     const data = await outcome(page,'ready');
-    return { input:f2,question:asked.question,answer:'5 号',roles:verifyRoles(data.current.play,'o5'),version:evidenceVersion(data.current) };
+    assert.equal(data.versions.length,1);
+    return { input:f2,question:asked.question,answer:fifth,roles:verifyRoles(data.current.play,'o5'),version:evidenceVersion(data.current) };
   });
   await record(page,'TA-T17','F3','left-basket','全场左攻，1 号传 3 号接球并终结',async () => {
     await reset(page);
@@ -550,7 +666,7 @@ async function desktop(page, context) {
     return { canceledQuestionId:first.question.id,roles:verifyRoles(data.current.play,'o5'),version:evidenceVersion(data.current) };
   });
   await record(page,'TA-T08','selection','question-then-anchor','无锚点先问对象，选择版本和帧后用于同指令',async () => {
-    let before = (await saved(page)).current;
+    let before = (await saved(page))?.current;
     if (!before) { await reset(page); await send(page,f1); before = (await outcome(page,'ready')).current; }
     const input = '从这里改，1 号改传给 3 号投篮。';
     await send(page,input);
@@ -642,6 +758,7 @@ try {
   const context = await browser.newContext({ viewport,isMobile:mobile,hasTouch:mobile,...(mode === 'controlled' ? { serviceWorkers:'block' } : {}) });
   assert.deepEqual(await context.storageState(), { cookies:[],origins:[] });
   const page = await context.newPage();
+  observeRequests(page);
   page.setDefaultTimeout(10_000);
   if (mode === 'controlled') await controlled(page,context);
   else if (environment === 'P') await production(page);
