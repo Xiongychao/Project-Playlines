@@ -829,6 +829,7 @@ try {
   }
   buildId = workerText.match(/const cacheName = cachePrefix \+ '([^']+)'/)?.[1];
   assert.ok(buildId,'Read the candidate build revision');
+  if (process.env.PLAYLINES_TA_BUILD) assert.equal(buildId,process.env.PLAYLINES_TA_BUILD);
   const context = await browser.newContext({ viewport,isMobile:mobile,hasTouch:mobile,...(mode === 'controlled' ? { serviceWorkers:'block' } : {}) });
   assert.deepEqual(await context.storageState(), { cookies:[],origins:[] });
   const page = await context.newPage();

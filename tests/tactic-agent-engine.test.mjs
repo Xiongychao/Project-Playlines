@@ -321,6 +321,71 @@ test('grounds the first draft and one repair in the confirmed left basket and ve
   assert.equal(result.version.play.direction, 'left');
 });
 
+test('a pass to the rolling receiver permits same-frame roll, but a separate explicit roll still needs its own frame', async () => {
+  const f1 = '排一个半场高位挡拆，5 号给 1 号掩护。1 号往右突破，自己别投，传给顺下的 5 号上篮。';
+  const screen = { kind: 'screen', player: 'o5', target: 'o1', defender: 'd1' };
+  const drive = { kind: 'dribble', player: 'o1' };
+  const pass = { kind: 'pass', player: 'o1', target: 'o5' };
+  const roll = { kind: 'roll', player: 'o5' };
+  const shot = { kind: 'shot', player: 'o5', finish: 'layup' };
+  const ordered = [screen, drive, pass, roll, shot];
+  const proposal = versioned('o5');
+  const first = proposal.frames[0];
+  const moved = { ...first.positions, o1: { x: 52, y: 61 } };
+  const atRim = { ...moved, o5: { x: 87, y: 50 } };
+  const frame = (id, t, ball, positions, actions) => ({
+    id, t, title: '战术动作', note: '按教练约定演示。', ball, positions, actions
+  });
+  const describe = (action, label) => ({ ...action, label });
+  const sameFrame = { ...proposal, frames: [
+    first,
+    frame('screen', 1, 'o1', first.positions, [describe(screen, '5 号为 1 号掩护。')]),
+    frame('drive', 2, 'o1', moved, [describe(drive, '1 号向右突破。')]),
+    frame('pass-and-roll', 3, 'o5', atRim, [describe(pass, '1 号传球。'), describe(roll, '5 号顺下接球。')]),
+    frame('finish', 4, null, atRim, [describe(shot, '5 号上篮。')])
+  ] };
+  const ready = await run('adjective-roll', f1, model([
+    call('record_intent', intent([quote('adjective-roll', f1, 'order', ordered),
+      quote('adjective-roll', '自己别投', 'forbidden_action', { kind: 'shot', player: 'o1' })])),
+    ({ input: history }) => {
+      const { requirements } = JSON.parse(history.at(-1).output);
+      assert.deepEqual(requirements.actionOrder, [screen, drive, pass, shot]);
+      assert.ok(requirements.requiredActions.some(({ kind, player }) => kind === 'roll' && player === 'o5'));
+      assert.ok(requirements.evidence.some(({ field, quote: original }) =>
+        field === 'required_action' && original === '传给顺下的 5 号'));
+      return call('check_tactic', sameFrame);
+    }
+  ]));
+  assert.equal(ready.status, 'ready', JSON.stringify(ready.trace));
+  assert.equal(ready.trace.repairs, 0);
+  assert.deepEqual(ready.trace.checks.filter(({ rule }) => rule === 'constraint.order').map(({ frameId }) => frameId),
+    ['screen', 'drive', 'pass-and-roll', 'finish']);
+  const explicit = f1 + '接球后，5 号再顺下一步。';
+  const separate = await run('ordered-roll', explicit, model([
+    call('record_intent', intent([quote('ordered-roll', explicit, 'order', ordered)])),
+    ({ input: history }) => {
+      const { requirements } = JSON.parse(history.at(-1).output);
+      assert.deepEqual(requirements.actionOrder, ordered);
+      return call('check_tactic', sameFrame);
+    },
+    ({ input: history }) => {
+      const checked = JSON.parse(history.at(-1).output);
+      assert.ok(checked.issues.some(({ rule, expected }) => rule === 'constraint.order' && expected.action.kind === 'roll'));
+      const received = { ...moved, o5: { x: 82, y: 52 } };
+      return call('check_tactic', { ...sameFrame, frames: [
+        ...sameFrame.frames.slice(0, 3),
+        frame('receive', 3, 'o5', received, [describe(pass, '1 号传球。')]),
+        frame('continued-roll', 4, 'o5', atRim, [describe(roll, '5 号接球后顺下。')]),
+        { ...sameFrame.frames.at(-1), t: 5 }
+      ] });
+    }
+  ]));
+  assert.equal(separate.status, 'ready', JSON.stringify(separate.trace));
+  assert.equal(separate.trace.repairs, 1);
+  assert.deepEqual(separate.trace.checks.filter(({ rule }) => rule === 'constraint.order').map(({ frameId }) => frameId),
+    ['screen', 'drive', 'receive', 'continued-roll', 'finish']);
+});
+
 test('uses at most five calls and the active deadline also stops a non-cooperative fetcher', async () => {
   const result = await run('budget', '半场。', model(Array.from({ length: 5 }, () => call('search_openings', { family: '挡拆' }))));
   assert.equal(result.code, 'MODEL_CALL_LIMIT');
