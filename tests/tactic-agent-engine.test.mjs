@@ -523,13 +523,15 @@ test('a clear anchored replacement supersedes historical receiver and finisher w
   assert.equal(uncertain.question?.field, 'receiver');
 });
 
-test('scope clarification exposes only supported operations and honors a free-text keep reply', async () => {
+test('scope choices isolate the original branch and keep the pending question context for an answer', async () => {
   const proposal = versioned();
   for (let index = 3; index < 7; index += 1) proposal.frames.push({
     ...structuredClone(proposal.frames.at(-1)), id: 'fixture-' + index, t: index, actions: []
   });
-  const base = await run('scope-base', '编排底线反切，1 号传给 2 号。', model([
-    call('record_intent', intent()),
+  const earlierPass = { kind: 'pass', player: 'o1', target: 'o2' };
+  const base = await run('scope-base', '半场，编排底线反切，1 号传给 2 号。', model([
+    call('record_intent', intent([quote('scope-base', '半场', 'court', 'half'),
+      quote('scope-base', '1 号传给 2 号', 'required_action', earlierPass)])),
     call('check_tactic', proposal)
   ]));
   assert.equal(base.status, 'ready');
@@ -560,11 +562,39 @@ test('scope clarification exposes only supported operations and honors a free-te
   assert.equal(restarted.status, 'ready', JSON.stringify(restarted.trace));
   assert.equal(restarted.version.play.court, 'full');
   assert.deepEqual(restarted.previous, base.version);
+  const keepQuestion = await run('scope-question-again', input, model([
+    ({ input: history }) => {
+      const context = JSON.parse(history[0].content);
+      assert.equal(context.current.text, input);
+      assert.deepEqual(context.selectedReference, selection);
+      assert.deepEqual(context.history, []);
+      assert.equal(context.authorizedCourt, 'half');
+      assert.equal(context.acceptedRequirements.court, 'half');
+      assert.deepEqual(context.acceptedRequirements.requiredActions, [earlierPass]);
+      assert.ok(!Object.hasOwn(context.acceptedRequirements, 'evidence'));
+      assert.match(context.instruction, /仅登记当前教练消息的新要求/u);
+      return call('record_intent', intent([quote('scope-restart', '从头重排一版', 'geometry', '另一个分支')]));
+    },
+    ({ input: history }) => {
+      assert.equal(JSON.parse(history.at(-1).output).code, 'STALE_QUOTE');
+      return call('record_intent', intent([], [proposedIssue], 'replace_suffix'));
+    },
+    ({ input: history }) => call('ask_coach', {
+      issueId: JSON.parse(history.at(-1).output).blocker.id, question: '你希望改到哪个范围？', choices: invented
+    })
+  ]), { session: restarted.session, selection });
+  assert.equal(keepQuestion.status, 'awaiting_coach');
+  assert.deepEqual(keepQuestion.session.messages.slice(0, -2), restarted.session.messages);
   const kept = await run('scope-keep', '保持半场，只调整锚点之后。', model([
-    call('record_intent', intent([], [proposedIssue], 'replace_suffix')),
+    ({ input: history }) => {
+      const context = JSON.parse(history[0].content);
+      assert.equal(context.pendingQuestion.kind, 'locked_scope');
+      assert.ok(context.history.some(({ id, text }) => id === 'scope-question-again' && text === input));
+      return call('record_intent', intent([], [proposedIssue], 'replace_suffix'));
+    },
     call('read_revision', selection),
     call('check_tactic', { mode: 'replace_suffix', frames: versioned().frames.slice(2) })
-  ]), { session: question.session, questionId: question.question.id, selection });
+  ]), { session: keepQuestion.session, questionId: keepQuestion.question.id, selection });
   assert.equal(kept.status, 'ready');
   assert.equal(kept.version.play.court, 'half');
   assert.deepEqual(kept.version.play.frames.slice(0, 2), base.version.play.frames.slice(0, 2));

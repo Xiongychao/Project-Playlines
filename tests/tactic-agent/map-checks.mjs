@@ -112,7 +112,7 @@ solitary('06','D',[['F2-free-text','explicit-receiver','free_reply_o4'],['correc
 solitary('07','D',[['two-answers','clarification-limit','two_unresolved'],['cancel','new-turn','cancel_question','new_instruction']],desktop);
 solitary('08','D',[['selection','question-then-anchor','missing_anchor','selected_anchor']],desktop);
 solitary('09','D',[['unsupported-branches','single-turn-scope','scope_question','no_unapproved_simplification']],desktop);
-solitary('17','D',[['F3','left-basket','full_left','catch_shot']],desktop);
+solitary('17','D',[['F3','left-basket','full_left','catch_shot','basis_matches']],desktop);
 solitary('19','D',[['controlled-validation','retain','one_repair','visible_failure','preserve_old']],controlled);
 add('TA-T20','D',['prefix_equality','anchor_possession','same_anchor_comparison'],[compared]);
 const restart = desktop('22','restart','locked-scope');

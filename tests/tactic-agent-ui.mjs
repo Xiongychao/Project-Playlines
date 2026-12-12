@@ -687,7 +687,13 @@ async function desktop(page, context) {
     await send(page,f3);
     const data = await outcome(page,'ready');
     assert.equal(await part(page,'board').locator('svg').getAttribute('data-court-type'),'full');
-    return { input:f3,roles:verifyRoles(data.current.play,'o3',{ court:'full',direction:'left',screen:false }),version:evidenceVersion(data.current) };
+    await hit(part(page,'basis').locator('summary'));
+    const basis = await part(page,'basis-detail').innerText();
+    assert.match(basis,/全场/);
+    assert.match(basis,/左篮/);
+    assert.match(basis,/1\s*号[^\n]*传给[^\n]*3\s*号/);
+    assert.match(basis,/3\s*号[^\n]*(上篮|投篮|终结)/);
+    return { input:f3,basis,roles:verifyRoles(data.current.play,'o3',{ court:'full',direction:'left',screen:false }),version:evidenceVersion(data.current) };
   });
   await record(page,'TA-T06','F2-free-text','explicit-receiver','自由文字「用 4 号」接续旧要求并采用 4 号',async () => {
     await reset(page);
