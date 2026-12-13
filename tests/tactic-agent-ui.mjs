@@ -315,7 +315,7 @@ async function attachFake(context) {
     const before = copies.get(body.sessionId) || {};
     const tool = name => ({ name, phase:'controlled', status:'ok', durationMs:5 });
     const trace = tools => ({ tools:tools.map(tool), repairs:0, modelCalls:tools.length, durationMs:12, deadlineMs:26_000 });
-    if (body.input.startsWith('受控迟到') || body.input.startsWith('受控刷新')) {
+    if (body.input.startsWith('受控迟到') || (body.input.startsWith('受控刷新') && !body.canceledRequestId)) {
       const gate = Promise.withResolvers();
       pending.set(body.requestId,gate);
       await gate.promise;
@@ -474,8 +474,15 @@ async function controlled(page, context) {
       assert.equal((await saved(page)).current.id,before);
       assert.equal(seen.length,count);
       pending.get(stopped.requestId).resolve();
-      await send(page,'刷新后由教练主动发送第二条');
-      return { count,after:seen.length,version:(await outcome(page,'ready',{ previousId:before })).current.id };
+      await hit(action(page,'retry'));
+      const restored = await outcome(page,'ready',{ previousId:before });
+      const retry = seen.at(-1);
+      assert.equal(seen.length,count + 1);
+      assert.equal(retry.input,stopped.input);
+      assert.equal(retry.sessionId,stopped.sessionId);
+      assert.equal(retry.canceledRequestId,stopped.requestId);
+      assert.notEqual(retry.requestId,stopped.requestId);
+      return { count,after:seen.length,version:restored.current.id,originalInput:retry.input };
     });
     await record(page,'TA-T19','controlled-validation','retain', '校验失败显示具体环节并保留回放',async () => {
       const before = (await saved(page)).current.id;

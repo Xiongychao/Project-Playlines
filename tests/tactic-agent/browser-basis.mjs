@@ -38,7 +38,15 @@ const model = await httpHost(async (request,response) => {
     const searched = current.text === withSearch;
     assert.ok(searched || current.text === withoutSearch);
     const prior = payload.input.filter(item=>item.type === 'function_call_output');
-    const step = prior.length;
+    const compilation = payload.input.find(item=>item.role === 'developer');
+    const step = prior.length + Number(Boolean(compilation));
+    if (compilation) {
+      const { mode, requirements, blocker } = JSON.parse(compilation.content);
+      assert.equal(mode,'create');
+      assert.equal(blocker,null);
+      assert.deepEqual(requirements.requiredActions,[{ kind:'pass',player:'o1',target:'o2' }]);
+      assert.ok(!payload.input.some(item=>item.name === 'record_intent'));
+    }
     let name;
     let args;
     if (step === 0) {

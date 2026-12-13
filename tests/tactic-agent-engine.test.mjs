@@ -3,6 +3,8 @@ import { writeFileSync } from 'node:fs';
 import test, { after } from 'node:test';
 import { loadCompetition } from '../lib/competition.mjs';
 import { runTacticAgent, tacticAgentTools } from '../lib/tactic-agent.mjs';
+import { tacticBoardPoint, tacticCourtLength } from '../lib/tactic-agent-rules.mjs';
+import { compileScreenDrill } from '../lib/screen-drill.mjs';
 import { plan } from './model-fixture.mjs';
 
 const environment = { PLAYLINES_AI_API_KEY: 'isolated-engine-fixture' };
@@ -20,6 +22,64 @@ const intent = (constraints = [], unresolved = [], operation = 'create', assumpt
 });
 const quote = (messageId, original, field, value) => ({ quote: original, messageId, field, value });
 const call = (name, args) => ({ name, args });
+const lastToolState = (history) => {
+  const last = history.at(-1);
+  return JSON.parse(last.output ?? last.content);
+};
+
+function elevatorDraft({ court = 'half', direction = 'right', ball = 'o4', receiver = 'o1',
+  screeners = ['o3', 'o5'], defender = 'd1', finish, useMeters = false } = {}) {
+  const length = tacticCourtLength(court);
+  const gate = length - (finish === 'layup' ? 4.775 : 7.475);
+  const cut = finish === 'layup' ? 1 : -1;
+  const board = ([x, y]) => {
+    if (useMeters) return { x, y };
+    const [boardX, boardY] = tacticBoardPoint([direction === 'left' ? length - x : x, y], length);
+    return { x: boardX, y: boardY };
+  };
+  const [lower, upper] = screeners;
+  const support = [[3, 11], [4, 3], [length - 3, 3], [length - 4, 11], [length - 2, 7.5]];
+  const idle = Object.fromEntries(Object.keys(plan().frames[0].positions)
+    .filter(id => ![ball, receiver, lower, upper, defender].includes(id)).map((id, index) => [id, support[index]]));
+  const start = { ...idle, [ball]: [gate - cut * .8, 4.7], [lower]: [gate, 6.15], [upper]: [gate, 8.85],
+    [receiver]: [gate - cut * 1.55, 7.5], [defender]: [gate - cut * 2.35, 7.5] };
+  const through = { ...start, [receiver]: [gate + cut * .92, 7.5], [defender]: [gate - cut * 1.36, 7.5] };
+  const closed = { ...through, [receiver]: [gate + cut * 1.35, 7.5], [defender]: [gate - cut * 1.08, 7.5],
+    [lower]: [gate, 6.99], [upper]: [gate, 8.01] };
+  let previous;
+  function frame(t, title, spots, holder, actions = []) {
+    const changed = Object.entries(spots).filter(([id, point]) => !useMeters || previous?.[id] !== point);
+    const positions = Object.fromEntries(changed.map(([id, point]) => [id, board(point)]));
+    previous = spots;
+    return { id: `f${t + 1}`, t, title, note: title, positions, ball: holder, actions };
+  }
+  return { mode: 'create', court, direction, title: '电梯门接投', description: '从两名无球队友之间切出，接稳后终结。',
+    ...(useMeters ? { coordinateSpace: 'attack-meters' } : {}), category: '半场进攻', tags: ['电梯门'], frames: [
+      frame(0, '留门', start, ball),
+      frame(1, '无球穿门', through, ball, [{ kind: 'run', player: receiver, via: [board([gate, 7.5])], label: '穿门' }]),
+      frame(2, '穿门后合门', closed, ball, screeners.map(player => ({ kind: 'screen', player, target: receiver, defender, label: '合门' }))),
+      frame(3, '接球', closed, receiver, [{ kind: 'pass', player: ball, target: receiver, label: '传给切出的队友' }]),
+      frame(4, '出手', closed, null, [{ kind: 'shot', player: receiver, ...(finish ? { finish } : {}), label: '接稳后出手' }])
+    ] };
+}
+
+function genericDraftFromDrill(play) {
+  const { title, description, category, tags, court, direction, frames, responsibilities } = play;
+  const draftFrames = frames.map(({ id, title, note, ball, players, actions, reviewStarts }, t) => ({
+    id, t, title, note, ball, positions: Object.fromEntries(players.map(({ id, x, y }) => [id, { x, y }])),
+    ...(reviewStarts ? { starts: Object.entries(reviewStarts).map(([player, after]) => ({ player, after })) } : {}),
+    actions: actions.map(({ kind, player, target, defender, finish, label, points, pathMode }) => ({
+      kind, player, target, defender, label, ...(finish ? { finish } : {}),
+      ...(pathMode === 'explicit' ? { via: points.slice(1, -1).map(([x, y]) => ({ x, y })) } : {})
+    }))
+  }));
+  const coverage = responsibilities.map(({ kind, frameId, establishedFrameId, defender, attacker, partner, fromAttacker }) => ({
+    kind, defender, attacker, partner, previousAttacker: fromAttacker,
+    index: frames.findIndex(frame => frame.id === frameId), established: frames.findIndex(frame => frame.id === establishedFrameId)
+  }));
+  return { mode: 'create', title, description, category, tags, court, direction, frames: draftFrames, coverage };
+}
+
 const evidenceFile = process.env.PLAYLINES_AGENT_ENGINE_EVIDENCE;
 const evidence = [];
 function observe(caseId, variantId, checkpointId, expected, actual) {
@@ -109,7 +169,7 @@ test('distinguishes all five clear, ambiguous and defaultable intent cases', asy
     const result = await run(`understand-${variantId}`, input, model([
       call('record_intent', proposed),
       ({ input: history }) => {
-        const output = JSON.parse(history.at(-1).output);
+        const output = lastToolState(history);
         if (expected === 'awaiting_coach') {
           assert.ok(output.blocker?.id);
           return call('ask_coach', { issueId: output.blocker.id, question: '本轮怎样终结？', choices: [] });
@@ -128,29 +188,28 @@ test('distinguishes all five clear, ambiguous and defaultable intent cases', asy
   });
 });
 
-test('treats a specified elevator catch-and-shoot as complete and locks the requested roles', async () => {
+test('checks a specified elevator catch-and-shoot through the common draft tool', async () => {
   const input = '画一个电梯门战术，要求 4 号位持球，最终由 1 号位接球投篮。';
-  const candidate = { mode: 'create', screeners: ['o3','o5'], defender: 'd1', positions: plan().frames[0].positions };
+  const shot = { kind: 'shot', player: 'o1' };
+  const order = [{ kind: 'pass', target: 'o1' }, shot];
   const result = await run('elevator', input, model([
     call('record_intent', intent([
-      quote('elevator', '要求 4 号位持球', 'required_action', { kind: 'dribble', player: 'o4' }),
-      quote('elevator', '画一个电梯门战术', 'required_action', { kind: 'screen', player: 'o4' }),
-      quote('elevator', '1 号位接球投篮', 'required_action', { kind: 'shot', player: 'o1' })
-    ], [{ kind: 'essential', field: 'finish', detail: '三分还是中距离？', alternatives: ['三分', '中距离'] },
-      { kind: 'essential', field: 'court', detail: '是半场还是全场？', alternatives: ['半场', '全场'] }])),
-    ({ input: history, instructions, tools }) => {
-      const { requirements, blocker } = JSON.parse(history.at(-1).output);
+      quote('elevator', '要求 4 号位持球', 'opening_ball', 'o4'),
+      quote('elevator', '电梯门战术', 'geometry', '电梯门'),
+      quote('elevator', '1 号位接球投篮', 'required_action', shot),
+      quote('elevator', '1 号位接球投篮', 'order', order)
+    ])),
+    ({ input: history, tools }) => {
+      const { requirements, blocker } = lastToolState(history);
       assert.equal(blocker, null);
-      assert.deepEqual(tools.map(({ name }) => name), ['check_tactic']);
-      assert.ok(tools[0].parameters.properties.screeners);
-      assert.match(instructions, /意图已登记/);
-      assert.match(instructions, /普通中距离接投/);
-      assert.doesNotMatch(instructions, /record_intent/);
+      const schema = tools.find(({ name }) => name === 'check_tactic').parameters;
+      assert.ok(schema.properties.frames);
+      assert.equal(schema.properties.screeners, undefined);
       assert.equal(requirements.openingBall, 'o4');
       assert.deepEqual(requirements.geometry, ['电梯门']);
-      assert.deepEqual(requirements.requiredActions, [{ kind: 'shot', player: 'o1' }]);
-      assert.deepEqual(requirements.actionOrder, [{ kind: 'pass', target: 'o1' }, { kind: 'shot', player: 'o1' }]);
-      return call('check_tactic', candidate);
+      assert.deepEqual(requirements.requiredActions, [shot]);
+      assert.deepEqual(requirements.actionOrder, order);
+      return call('check_tactic', elevatorDraft());
     }
   ]));
   assert.equal(result.status, 'ready');
@@ -161,23 +220,189 @@ test('treats a specified elevator catch-and-shoot as complete and locks the requ
   assert.deepEqual(result.trace.tools.map(({ name }) => name), ['record_intent', 'check_tactic']);
 });
 
-test('elevator aliases preserve a changed handler, finisher, court and basket', async (context) => {
-  const candidate = { mode: 'create', screeners: ['o1','o4'], defender: 'd5', positions: plan().frames[0].positions };
-  for (const [mode, wording, expectedFinish] of [
-    ['left-three', '请画一个全场 Elevator doors：开场由二号位持球，最后由五号位接球投三分，进攻左篮。', 'three'],
-    ['left-layup', '安排一套全场电梯掩护，2 号先持球，最终 5 号接球上篮，攻左侧篮筐。', 'layup']
+test('elevator aliases preserve the grounded handler, finisher, court and basket', async (context) => {
+  for (const [mode, wording, name, opening, shooting, basket, finish] of [
+    ['left-three', '请画一个全场 Elevator doors：开场由二号位持球，最后由五号位接球投三分，进攻左篮。',
+      'Elevator doors', '开场由二号位持球', '五号位接球投三分', '进攻左篮', 'three'],
+    ['left-layup', '安排一套全场电梯掩护，2 号先持球，最终 5 号接球上篮，攻左侧篮筐。',
+      '电梯掩护', '2 号先持球', '5 号接球上篮', '攻左侧篮筐', 'layup']
   ]) await context.test(mode, async () => {
     const result = await run(mode, wording, model([
-      call('record_intent', intent()),
-      call('check_tactic', candidate)
+      call('record_intent', intent([
+        quote(mode, name, 'geometry', '电梯门'),
+        quote(mode, '全场', 'court', 'full'),
+        quote(mode, basket, 'direction', 'left'),
+        quote(mode, opening, 'opening_ball', 'o2'),
+        quote(mode, shooting, 'required_action', { kind: 'shot', player: 'o5', finish })
+      ])),
+      call('check_tactic', elevatorDraft({ court: 'full', direction: 'left', ball: 'o2', receiver: 'o5',
+        screeners: ['o1', 'o4'], defender: 'd5', finish, useMeters: true }))
     ]));
     assert.equal(result.status, 'ready', JSON.stringify(result.issues ?? result.error));
     const { court, direction, frames } = result.version.play;
     assert.deepEqual([court, direction, frames[0].ball], ['full', 'left', 'o2']);
     assert.equal(frames[3].ball, 'o5');
-    assert.equal(frames[4].actions[0].finish, expectedFinish);
+    assert.equal(frames[4].actions[0].finish, finish);
     assert.ok(result.trace.checks.some(({ rule }) => rule === 'geometry.elevator-gate'));
   });
+});
+
+test('keeps both screeners and the three on the common repair path', async () => {
+  const input = '画一个电梯门战术，4号位持球，3、5号位给1号位挡拆掩护，1号位接球三分';
+  const requestId = 'elevator-paired-screeners';
+  const screeners = ['o3', 'o5'];
+  const finish = 'three';
+  const valid = elevatorDraft({ screeners, finish, useMeters: true });
+  const earlyScreen = structuredClone(valid);
+  earlyScreen.frames[1].actions.push(...earlyScreen.frames[2].actions.splice(0));
+  const grounded = (players) => [
+    quote(requestId, '电梯门战术', 'geometry', '电梯门'),
+    quote(requestId, '4号位持球', 'opening_ball', 'o4'),
+    ...players.map(player => quote(requestId, '3、5号位给1号位挡拆掩护', 'required_action', { kind: 'screen', player, target: 'o1' })),
+    quote(requestId, '1号位接球三分', 'required_action', { kind: 'shot', player: 'o1', finish })
+  ];
+  const wrongPoint = structuredClone(valid);
+  wrongPoint.frames[0].positions.o1 = { between: ['o3', 'o5'], along: 0.5, offset: 2 };
+  const result = await run(requestId, input, model([
+    call('record_intent', intent(grounded(['o2', 'o5']))),
+    ({ input: history }) => {
+      assert.equal(lastToolState(history).code, 'INTENT_SCREEN_ROLES');
+      return call('record_intent', intent(grounded(screeners)));
+    },
+    call('check_tactic', wrongPoint),
+    ({ input: history }) => {
+      assert.equal(lastToolState(history).code, 'INVALID_DRAFT_FORMAT');
+      return call('check_tactic', earlyScreen);
+    },
+    ({ input: history, tools }) => {
+      const checked = lastToolState(history);
+      assert.equal(checked.issues[0].rule, 'geometry.elevator-crossing');
+      assert.equal(checked.issues[0].frameId, 'f2');
+      assert.deepEqual(checked.issues[0].actual.screeners, screeners);
+      assert.ok(tools.find(({ name }) => name === 'check_tactic').parameters.properties.frames);
+      return call('check_tactic', valid);
+    }
+  ]));
+  assert.equal(result.status, 'ready', JSON.stringify(result.issues ?? result.error));
+  assert.equal(result.trace.repairs, 1);
+  assert.deepEqual(result.trace.tools.filter(({ name }) => name === 'check_tactic').map(({ attempt }) => attempt), [undefined, 1, 2]);
+  assert.deepEqual(result.version.play.frames.map(({ ball }) => ball), ['o4', 'o4', 'o4', 'o1', null]);
+  assert.deepEqual(result.version.play.frames[2].actions.map(({ player, target }) => [player, target]), [['o3', 'o1'], ['o5', 'o1']]);
+  assert.ok(result.trace.checks.some(({ rule }) => rule === 'geometry.elevator-gate'));
+  assert.ok(result.trace.checks.some(({ rule }) => rule === 'geometry.three-point-release'));
+});
+
+test('asks for the missing finish, then applies the answer to the previously grounded roles', async () => {
+  const original = '让1号从3号和5号中间钻过去再合门，四号控球。';
+  const requestId = 'unsettled-gate';
+  const requirement = (field, value, excerpt) => quote(requestId, excerpt, field, value);
+  const screens = ['o3', 'o5'].map(player => ({ kind: 'screen', player, target: 'o1' }));
+  const first = await run(requestId, original, model([
+    call('record_intent', intent([
+      requirement('geometry', '两人开合的电梯门', '从3号和5号中间钻过去再合门'),
+      requirement('opening_ball', 'o4', '四号控球'),
+      ...screens.map(screen => requirement('required_action', screen, '从3号和5号中间钻过去再合门'))
+    ])),
+    ({ input: history, tool_choice }) => {
+      assert.equal(tool_choice.name, 'ask_coach');
+      const { blocker } = lastToolState(history);
+      assert.equal(blocker.field, 'finish');
+      return call('ask_coach', { issueId: blocker.id, question: '1 号穿门后怎么终结？', choices: [] });
+    }
+  ]));
+  assert.equal(first.status, 'awaiting_coach');
+  assert.equal(first.session.versions.length, 0);
+  const answer = '一号接了直接扔三分。';
+  const oldSession = structuredClone(first.session);
+  delete oldSession.question.mode;
+  const result = await run('answered-gate', answer, model([
+    call('record_intent', intent([quote('answered-gate', answer, 'required_action', { kind: 'shot', player: 'o1', finish: 'three' })],
+      [{ kind: 'selection', field: 'anchor', detail: '模型误判成了续编。', alternatives: [] }], 'replace_suffix')),
+    ({ input: history }) => {
+      const { requirements, blocker } = lastToolState(history);
+      assert.equal(blocker, null);
+      assert.equal(requirements.openingBall, 'o4');
+      assert.deepEqual(requirements.requiredActions.filter(({ kind }) => kind === 'screen'), screens);
+      return call('check_tactic', elevatorDraft({ screeners: ['o3', 'o5'], finish: 'three', useMeters: true }));
+    }
+  ]), { session: oldSession, questionId: first.question.id });
+  assert.equal(result.status, 'ready', JSON.stringify(result.issues ?? result.error));
+  assert.equal(result.session.question, null);
+  assert.ok(result.trace.checks.some(({ rule }) => rule === 'geometry.elevator-gate'));
+});
+
+test('resolves an authored relative waypoint without a tactic name or silently changing the location', async () => {
+  const draft = elevatorDraft({ useMeters: true });
+  const [first, second] = ['o3', 'o5'];
+  const movement = draft.frames[1].actions.find(({ kind }) => kind === 'run');
+  movement.via = [{ between: [first, second], along: 0.5, offset: 0 }];
+  const result = await run('relative-motion', '画一套无球跑位，4号控球后给1号，1号接球投篮。', model([
+    call('record_intent', intent()), call('check_tactic', draft)
+  ]));
+  assert.equal(result.status, 'ready', JSON.stringify(result.issues ?? result.error));
+  const play = result.version.play;
+  const [a, b] = [first, second].map(id => play.frames[0].players.find(player => player.id === id));
+  const [, waypoint] = play.frames[1].actions.find(({ kind }) => kind === 'run').points;
+  assert.ok(Math.abs(waypoint[0] - (a.x + b.x) / 2) < 1e-8);
+  assert.ok(Math.abs(waypoint[1] - (a.y + b.y) / 2) < 1e-8);
+});
+
+test('includes the measured failure only when retrying the same instruction', async () => {
+  const input = '1号传给2号后结束。';
+  const pass = { kind: 'pass', player: 'o1', target: 'o2' };
+  const requestId = 'draft-fails';
+  const first = await run(requestId, input, model([
+    call('record_intent', intent([quote(requestId, '1号传给2号', 'required_action', pass)])),
+    call('check_tactic', versioned('o3')),
+    call('check_tactic', versioned('o3'))
+  ]));
+  assert.equal(first.code, 'DRAFT_CHECK_FAILED');
+  for (const same of [true, false]) {
+    const nextId = `draft-retry-${same}`;
+    const nextInput = same ? input : '请让1号传给2号。';
+    const next = await run(nextId, nextInput, model([
+      ({ input: history }) => {
+        const { previousDraftIssuesForSameInstruction } = JSON.parse(history[0].content);
+        if (same) assert.deepEqual(previousDraftIssuesForSameInstruction, JSON.parse(JSON.stringify(first.issues)));
+        else assert.equal(previousDraftIssuesForSameInstruction, undefined);
+        return call('record_intent', intent([quote(nextId, '1号传给2号', 'required_action', pass)]));
+      },
+      call('check_tactic', versioned())
+    ]), { session: first.session });
+    assert.equal(next.status, 'ready', JSON.stringify({ error: next.error, trace: next.trace, issues: next.issues }));
+    assert.equal(next.session.lastDraftCheck, undefined);
+  }
+});
+
+test('keeps provider continuation items in the live turn without exporting them to the session or trace', async () => {
+  const checkpoint = { type: 'reasoning', id: 'routing-checkpoint', content: [{ type: 'reasoning_text', text: 'fixture-marker' }] };
+  let calls = 0;
+  const fakeProvider = async (_, request) => {
+    const payload = JSON.parse(request.body);
+    const attempt = calls++;
+    if (attempt === 0) {
+      assert.equal(payload.reasoning.effort, 'none');
+      return Response.json({ status: 'completed', output: [{
+        type: 'function_call', call_id: 'plain-intent', name: 'record_intent', arguments: JSON.stringify(intent())
+      }] });
+    }
+    assert.equal(payload.reasoning.effort, 'low');
+    if (attempt === 1) {
+      assert.equal(payload.input[1].role, 'developer');
+      assert.equal(lastToolState(payload.input).mode, 'create');
+      return Response.json({ status: 'completed', output: [checkpoint, {
+        type: 'function_call', call_id: 'invalid-draft', name: 'check_tactic', arguments: '{}'
+      }] });
+    }
+    assert.deepEqual(payload.input[2], checkpoint);
+    assert.equal(payload.input[3].call_id, payload.input[4].call_id);
+    return Response.json({ status: 'completed', output: [{ type: 'function_call', call_id: 'draft-with-context',
+      name: 'check_tactic', arguments: JSON.stringify(versioned()) }] });
+  };
+  const result = await run('private-checkpoint', '半场，1号传给2号。', fakeProvider);
+  assert.equal(result.status, 'ready');
+  assert.equal(calls, 3);
+  assert.doesNotMatch(JSON.stringify(result), /fixture-marker/u);
 });
 
 test('misclassified records still ask the receiver, then preserve pass actor and hear a short response', async () => {
@@ -189,7 +414,7 @@ test('misclassified records still ask the receiver, then preserve pass actor and
     ], [{ kind: 'selection', field: 'version', detail: '两份打法记录。', alternatives: [] }], 'replace_suffix')),
     ({ input: history, tool_choice }) => {
       assert.equal(tool_choice.name, 'ask_coach');
-      const intentOutput = JSON.parse(history.at(-1).output);
+      const intentOutput = lastToolState(history);
       assert.equal(intentOutput.blocker.field, 'receiver');
       return call('ask_coach', { issueId: intentOutput.blocker.id, question: '这次要按哪一份来编排？', choices: ['2 号', '3 号'] });
     }
@@ -205,7 +430,7 @@ test('misclassified records still ask the receiver, then preserve pass actor and
   const answer = await run('answer', '2 号', model([
     call('record_intent', intent()),
     ({ input: history }) => {
-      const locked = JSON.parse(history.at(-1).output).requirements;
+      const locked = lastToolState(history).requirements;
       assert.deepEqual(locked.requiredActions, [{ kind: 'pass', player: 'o1', target: 'o2' }]);
       return call('check_tactic', versioned());
     }
@@ -291,7 +516,7 @@ test('blocks early or unregistered tools, repairs once with the locked pass requ
     ],
     call('check_tactic', versioned('o3')),
     ({ input: history }) => {
-      const result = JSON.parse(history.at(-1).output);
+      const result = lastToolState(history);
       assert.equal(result.passed, false);
       assert.equal(result.issues[0].rule, 'constraint.required');
       assert.equal(result.issues[0].expected.target, 'o2');
@@ -339,7 +564,7 @@ test('grounds the first draft and one repair in the confirmed left basket and ve
   }
   const result = await run('left-rim', text, model([
     ({ instructions }) => {
-      assert.doesNotMatch(instructions, /本轮进攻目标/u);
+      assert.doesNotMatch(instructions, /coordinateSpace="attack-meters"/u);
       return call('record_intent', intent([
         quote('left-rim', '全场', 'court', 'full'),
         quote('left-rim', '向左篮', 'direction', 'left'),
@@ -347,20 +572,22 @@ test('grounds the first draft and one repair in the confirmed left basket and ve
       ]));
     },
     ({ instructions }) => {
-      assert.match(instructions, /进攻目标是左篮，篮圈百分比坐标为 \[9\.37, 50\]/u);
-      assert.match(instructions, /全场快攻从另一端开始，进攻整体 x 递减/u);
+      assert.match(instructions, /coordinateSpace="attack-meters"/u);
+      assert.match(instructions, /x 朝篮筐增加.*左攻由程序旋转/u);
+      assert.match(instructions, /可用 full\/left.*当前目标篮圈坐标 \(26\.425, 7\.5\)/u);
       return call('check_tactic', leftLayup(90));
     },
     ({ instructions, input: history }) => {
-      assert.match(instructions, /进攻目标是左篮/u);
-      const output = JSON.parse(history.at(-1).output);
+      assert.match(instructions, /可用 full\/left.*当前目标篮圈坐标 \(26\.425, 7\.5\)/u);
+      const output = lastToolState(history);
       assert.equal(output.repairsRemaining, 1);
       assert.equal(output.issues[0].rule, 'geometry.layup-release');
       assert.equal(output.issues[0].frameId, 'left-release');
       assert.ok(output.issues[0].actual.rimDistance > 24);
       const { instruction, ...hint } = output.repairHint;
       assert.match(instruction, /上一帧的持球人位置/u);
-      assert.deepEqual(hint, { court: 'full', direction: 'left', attackRim: [9.37, 50], frameId: 'fixture-2', player: 'o3' });
+      assert.deepEqual(hint, { court: 'full', direction: 'left', attackRim: [9.37, 50],
+        attackRimMeters: { x: 26.425, y: 7.5 }, frameId: 'fixture-2', player: 'o3' });
       return call('check_tactic', leftLayup(10));
     }
   ]));
@@ -402,7 +629,7 @@ test('a pass to the rolling receiver permits same-frame roll, but a separate exp
     call('record_intent', intent([quote('adjective-roll', f1, 'order', ordered),
       quote('adjective-roll', '自己别投', 'forbidden_action', { kind: 'shot', player: 'o1' })])),
     ({ input: history }) => {
-      const { requirements } = JSON.parse(history.at(-1).output);
+      const { requirements } = lastToolState(history);
       assert.deepEqual(requirements.actionOrder, [screen, drive, pass, shot]);
       assert.ok(requirements.requiredActions.some(({ kind, player }) => kind === 'roll' && player === 'o5'));
       assert.ok(requirements.evidence.some(({ field, quote: original }) =>
@@ -418,12 +645,12 @@ test('a pass to the rolling receiver permits same-frame roll, but a separate exp
   const separate = await run('ordered-roll', explicit, model([
     call('record_intent', intent([quote('ordered-roll', explicit, 'order', ordered)])),
     ({ input: history }) => {
-      const { requirements } = JSON.parse(history.at(-1).output);
+      const { requirements } = lastToolState(history);
       assert.deepEqual(requirements.actionOrder, ordered);
       return call('check_tactic', sameFrame);
     },
     ({ input: history }) => {
-      const checked = JSON.parse(history.at(-1).output);
+      const checked = lastToolState(history);
       assert.ok(checked.issues.some(({ rule, expected }) => rule === 'constraint.order' && expected.action.kind === 'roll'));
       const received = { ...moved, o5: { x: 82, y: 52 } };
       return call('check_tactic', { ...sameFrame, frames: [
@@ -440,10 +667,28 @@ test('a pass to the rolling receiver permits same-frame roll, but a separate exp
     ['screen', 'drive', 'receive', 'continued-roll', 'finish']);
 });
 
-test('uses at most five calls and the active deadline also stops a non-cooperative fetcher', async () => {
-  const result = await run('budget', '半场。', model(Array.from({ length: 5 }, () => call('search_openings', { family: '挡拆' }))));
-  assert.equal(result.code, 'MODEL_CALL_LIMIT');
-  assert.equal(result.trace.modelCalls, 5);
+test('continues past five model calls to a checked result within the turn deadline', async () => {
+  const input = '半场，由 1 号传给 2 号。';
+  const requestId = 'continued-model-turn';
+  const invalid = call('record_intent', intent([quote(requestId, '写错的原话', 'court', 'full')]));
+  const result = await run(requestId, input, model([
+    ...Array(5).fill(invalid),
+    ({ input: history }) => {
+      assert.equal(lastToolState(history).code, 'UNSUPPORTED_QUOTE');
+      return call('record_intent', intent([quote(requestId, '半场', 'court', 'half')]));
+    },
+    call('check_tactic', versioned())
+  ]));
+  assert.equal(result.status, 'ready');
+  assert.equal(result.trace.modelCalls, 7);
+  assert.equal(result.trace.repairs, 0);
+  assert.equal(result.trace.tools[6].name, 'check_tactic');
+  observe('TA-T32', 'model-sequence', 'continues-past-five', 'Valid seventh model response reaches checked publication', {
+    status: result.status, calls: result.trace.modelCalls, repairs: result.trace.repairs
+  });
+});
+
+test('stops both a non-cooperative fetcher and immediately recurring rejected tools at the active deadline', async () => {
   const traces = [];
   const t = performance.now();
   const timeout = await run('timeout', '半场。', () => new Promise(() => {}), {}, {
@@ -457,15 +702,27 @@ test('uses at most five calls and the active deadline also stops a non-cooperati
   assert.equal(timeout.trace.modelRequests[0].phase, 'intent');
   assert.equal(timeout.trace.modelRequests[0].status, 'timed_out');
   assert.ok(timeout.trace.modelRequests[0].durationMs > 0);
-  observe('TA-T32', 'model-budget', 'five-call-ceiling', 'No sixth call under repeated tools', { code: result.code, calls: result.trace.modelCalls });
   observe('TA-T32', 'hung-fetch', 'active-deadline', 'Hung uncooperative model returns failure within the injected deadline tolerance', {
     code: timeout.code, calls: timeout.trace.modelCalls, deadlineMs: timeout.trace.deadlineMs, durationMs: timeout.trace.durationMs
   });
+
+  let recurringCalls = 0;
+  const recurring = await run('recurring-tools', '半场。', async () => Response.json({
+    status: 'completed',
+    output: [{ type: 'function_call', call_id: `repeated-${++recurringCalls}`, name: 'search_openings', arguments: '{}' }]
+  }), {}, { deadlineMs: 50 });
+  assert.equal(recurring.code, 'AGENT_TIMEOUT');
+  assert.ok(recurringCalls > 0);
+  assert.equal(recurring.trace.modelCalls, recurringCalls);
+  assert.ok(recurring.trace.durationMs < 1050);
+  assert.equal(recurring.session.versions.length, 0);
 });
 
-test('guided switch separates the beneficiary and opponent while preserving the coach’s declared roles',async()=>{
+test('the common draft tool checks switch responsibilities and the coach’s declared roles',async()=>{
   const text='半场攻左篮，右侧红 2 给持球红 1 掩护，蓝 1 和蓝 2 换防，红 2 顺下接红 1 传球上篮，另外三人拉开。';
   const roleSelection={handler:'o1',screener:'o2',marker:'d1',partner:'d2',direction:'left',coverage:'switch',outcome:'roll',title:'左侧挡拆换防'};
+  const fixture = compileScreenDrill(roleSelection);
+  assert.equal(fixture.ok, true);
   const result=await run('guided-role-grounding',text,model([
     call('record_intent',intent([
       quote('guided-role-grounding','红 2 给持球红 1 掩护','required_action',{kind:'screen',player:'o2',target:'d1'}),
@@ -475,7 +732,13 @@ test('guided switch separates the beneficiary and opponent while preserving the 
       ...['o3','o4','o5'].map(player=>quote('guided-role-grounding','另外三人拉开','required_action',{kind:'run',player})),
       quote('guided-role-grounding','红 2 顺下接红 1 传球上篮','required_action',{kind:'shot',player:'o2',finish:'layup'})
     ])),
-    call('check_tactic',{mode:'create',selection:roleSelection})
+    ({ tools }) => {
+      const schema = tools.find(({ name }) => name === 'check_tactic').parameters;
+      assert.ok(schema.properties.frames);
+      assert.ok(schema.properties.coverage);
+      assert.equal(schema.properties.selection, undefined);
+      return call('check_tactic', genericDraftFromDrill(fixture.play));
+    }
   ]));
   assert.equal(result.status,'ready',JSON.stringify(result.issues));
   const role=result.version.play.responsibilities[0];
@@ -514,10 +777,12 @@ test('a suffix change expressed through ordering replaces prior receiver and fin
       call('read_revision', selection),
       call('check_tactic', { mode: 'replace_suffix', sourceVersionId: 'unapproved', frames: replacement }),
       ({ input: history, tools }) => {
-        assert.equal(JSON.parse(history.at(-1).output).code, 'UNAUTHORIZED_DRAFT_FIELDS');
+        assert.equal(lastToolState(history).code, 'UNAUTHORIZED_DRAFT_FIELDS');
         const schema = tools.find(({ name }) => name === 'check_tactic').parameters;
-        assert.deepEqual(Object.keys(schema.properties), ['mode', 'frames', 'coverage','subactions']);
+        assert.deepEqual(Object.keys(schema.properties).sort(), ['coordinateSpace', 'coverage', 'frames', 'mode', 'subactions']);
         assert.deepEqual(schema.properties.mode.enum, ['replace_suffix']);
+        assert.deepEqual(schema.properties.coordinateSpace.enum, ['attack-meters']);
+        assert.deepEqual(schema.required, ['mode', 'frames']);
         return call('check_tactic', { mode: 'replace_suffix', frames: replacement });
       }
     ]), { session: prior.session, selection });
@@ -567,7 +832,7 @@ test('anchored intent rejects falsely inferred dribble but accepts it after a re
   const revised = await run('move-revision', input, model([
     call('record_intent', intent([quote('move-revision', input, 'order', [wrong, pass])], [], 'replace_suffix')),
     ({ input: history }) => {
-      assert.equal(JSON.parse(history.at(-1).output).code, 'INTENT_BALL_CONTEXT');
+      assert.equal(lastToolState(history).code, 'INTENT_BALL_CONTEXT');
       return call('record_intent', intent([quote('move-revision', input, 'order', [movement, pass])], [], 'replace_suffix'));
     },
     call('read_revision', selection),
@@ -633,7 +898,7 @@ test('a clear anchored replacement supersedes historical receiver and finisher w
       ...historical
     ], offeredConflict, 'replace_suffix')),
     ({ input: history }) => {
-      const { blocker, requirements } = JSON.parse(history.at(-1).output);
+      const { blocker, requirements } = lastToolState(history);
       assert.equal(blocker, null);
       assert.deepEqual(requirements.actionOrder, [earlier, movement, pass, shot]);
       assert.ok(!requirements.requiredActions.some(({ player, target, kind }) =>
@@ -656,7 +921,7 @@ test('a clear anchored replacement supersedes historical receiver and finisher w
       quote('direct-ban', '5 号继续往里走', 'required_action', movement)
     ], [], 'replace_suffix')),
     ({ input: history }) => {
-      assert.deepEqual(JSON.parse(history.at(-1).output).requirements.forbiddenActions, [clearBan]);
+      assert.deepEqual(lastToolState(history).requirements.forbiddenActions, [clearBan]);
       return call('read_revision', selection);
     },
     call('check_tactic', { mode: 'replace_suffix', frames: [move, receive, release] })
@@ -666,7 +931,7 @@ test('a clear anchored replacement supersedes historical receiver and finisher w
   const scoped = await run('direct-scope', '把开场换成全场，到这帧为止别动，1 号改传底角 3 号投三分。', model([
     call('record_intent', intent(historical, offeredConflict, 'replace_suffix')),
     ({ input: history }) => call('ask_coach', {
-      issueId: JSON.parse(history.at(-1).output).blocker.id, question: '要调整哪个范围？', choices: []
+      issueId: lastToolState(history).blocker.id, question: '要调整哪个范围？', choices: []
     })
   ]), { session: base.session, selection });
   assert.equal(scoped.question?.kind, 'locked_scope');
@@ -674,7 +939,7 @@ test('a clear anchored replacement supersedes historical receiver and finisher w
   const uncertain = await run('direct-options', '到这帧为止别动，1 号改传底角 3 号投三分，或者 5 号接球上篮。', model([
     call('record_intent', intent(historical, offeredConflict, 'replace_suffix')),
     ({ input: history }) => call('ask_coach', {
-      issueId: JSON.parse(history.at(-1).output).blocker.id, question: '谁接球？', choices: []
+      issueId: lastToolState(history).blocker.id, question: '谁接球？', choices: []
     })
   ]), { session: base.session, selection });
   assert.equal(uncertain.question?.field, 'receiver');
@@ -705,7 +970,7 @@ test('scope choices isolate the original branch and keep the pending question co
   const question = await run('scope-question', input, model([
     call('record_intent', intent([], [proposedIssue, repeatedScope[1]], 'replace_suffix')),
     ({ input: history }) => {
-      const { blocker } = JSON.parse(history.at(-1).output);
+      const { blocker } = lastToolState(history);
       assert.equal(blocker.field, 'scope');
       assert.match(blocker.detail, /整套球场设置/u);
       return call('ask_coach', { issueId: blocker.id, question: '你希望改到哪个范围？', choices: invented });
@@ -720,7 +985,7 @@ test('scope choices isolate the original branch and keep the pending question co
   const alternate = await run('scope-alternate', '我想把开场换成全场或半场。', model([
     call('record_intent', intent([quote('scope-alternate', '开场换成全场', 'court', 'full')], [repeatedScope[1]], 'replace_suffix')),
     ({ input: history }) => call('ask_coach', {
-      issueId: JSON.parse(history.at(-1).output).blocker.id, question: '要调整哪个范围？', choices: invented
+      issueId: lastToolState(history).blocker.id, question: '要调整哪个范围？', choices: invented
     })
   ]), { session: base.session, selection });
   assert.equal(alternate.status, 'awaiting_coach');
@@ -739,13 +1004,13 @@ test('scope choices isolate the original branch and keep the pending question co
       ], [proposedIssue, ...repeatedScope], 'replace_suffix'));
     },
     ({ input: history }) => {
-      const { requirements } = JSON.parse(history.at(-1).output);
+      const { requirements } = lastToolState(history);
       assert.equal(requirements.court, 'full');
       assert.equal(requirements.direction, 'right');
       return call('check_tactic', versioned());
     },
     ({ input: history }) => {
-      const failed = JSON.parse(history.at(-1).output);
+      const failed = lastToolState(history);
       assert.ok(failed.issues.some(({ rule, expected, actual }) => rule === 'constraint.court' && expected === 'full' && actual === 'half'));
       return call('check_tactic', { ...versioned(), court: 'full' });
     }
@@ -757,7 +1022,7 @@ test('scope choices isolate the original branch and keep the pending question co
   const amended = await run('scope-amend', '从头重排一版，改成半场，向左篮进攻。', model([
     call('record_intent', intent()),
     ({ input: history }) => {
-      const { requirements } = JSON.parse(history.at(-1).output);
+      const { requirements } = lastToolState(history);
       assert.equal(requirements.court, 'half');
       assert.equal(requirements.direction, 'left');
       assert.ok(requirements.evidence.some(({ field, quote: original }) => field === 'direction' && original === '向左篮进攻'));
@@ -781,11 +1046,11 @@ test('scope choices isolate the original branch and keep the pending question co
       return call('record_intent', intent([quote('scope-restart', '从头重排一版', 'geometry', '另一个分支')]));
     },
     ({ input: history }) => {
-      assert.equal(JSON.parse(history.at(-1).output).code, 'STALE_QUOTE');
+      assert.equal(lastToolState(history).code, 'STALE_QUOTE');
       return call('record_intent', intent([], [proposedIssue], 'replace_suffix'));
     },
     ({ input: history }) => call('ask_coach', {
-      issueId: JSON.parse(history.at(-1).output).blocker.id, question: '你希望改到哪个范围？', choices: invented
+      issueId: lastToolState(history).blocker.id, question: '你希望改到哪个范围？', choices: invented
     })
   ]), { session: restarted.session, selection });
   assert.equal(keepQuestion.status, 'awaiting_coach');
@@ -803,7 +1068,7 @@ test('scope choices isolate the original branch and keep the pending question co
       ], [proposedIssue, ...repeatedScope], 'replace_suffix'));
     },
     ({ input: history }) => {
-      const { blocker, requirements } = JSON.parse(history.at(-1).output);
+      const { blocker, requirements } = lastToolState(history);
       assert.equal(blocker, null);
       assert.equal(requirements.court, 'half');
       assert.equal(requirements.direction, 'right');
@@ -820,7 +1085,7 @@ test('scope choices isolate the original branch and keep the pending question co
         kind: 'essential', field, detail: wording, alternatives: []
       }], 'replace_suffix')),
       ({ input: history }) => {
-        const { blocker } = JSON.parse(history.at(-1).output);
+        const { blocker } = lastToolState(history);
         assert.equal(blocker.field, field);
         return call('ask_coach', { issueId: blocker.id, question: wording, choices: [] });
       }
@@ -832,7 +1097,7 @@ test('scope choices isolate the original branch and keep the pending question co
   const exhausted = await run('scope-last', '从这帧继续编排。', model([
     call('record_intent', intent([], [proposedIssue], 'replace_suffix')),
     ({ input: history }) => call('ask_coach', {
-      issueId: JSON.parse(history.at(-1).output).blocker.id, question: '要改到哪里？', choices: invented
+      issueId: lastToolState(history).blocker.id, question: '要改到哪里？', choices: invented
     })
   ]), { session: base.session, selection: last });
   assert.equal(exhausted.status, 'awaiting_coach');
@@ -844,7 +1109,7 @@ test('requires a concrete frame for anchored text and records only actually invo
   const unresolved = await run('missing-anchor', '从这里改，1 号改传给 3 号投篮。', model([
     call('record_intent', intent()),
     ({ input: history }) => {
-      const record = JSON.parse(history.at(-1).output);
+      const record = lastToolState(history);
       assert.equal(record.blocker.field, 'anchor');
       return call('ask_coach', { issueId: record.blocker.id, question: '要从哪个版本和关键帧开始？', choices: [] });
     }
@@ -861,7 +1126,7 @@ test('requires a concrete frame for anchored text and records only actually invo
     call('record_intent', intent()),
     call('search_openings', { family: '挡拆', court: 'half', direction: 'right', roles: { ball: 'o1' } }),
     ({ input: history }) => {
-      const query = JSON.parse(history.at(-1).output);
+      const query = lastToolState(history);
       assert.ok(query.matches.length >= 1 && query.matches.length <= 3);
       return call('check_tactic', versioned());
     }

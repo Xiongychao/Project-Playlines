@@ -58,7 +58,7 @@ solitary('31','S', [
   ['ready','checked-business-result','ready'],['awaiting','question-only','awaiting_coach'],['failed','diagnosable-business-error','failed'],
 ],engine);
 solitary('32','S', [
-  ['model-budget','five-call-ceiling','model_budget'],['clarification-limit','single-active-question-and-two-replies','one_question'],
+  ['model-sequence','continues-past-five','no_call_count_limit'],['clarification-limit','single-active-question-and-two-replies','one_question'],
 ],engine);
 add('TA-T32','S',['one_repair'],[engine('19','repeat-invalid','retain-original')]);
 solitary('33','S',[['tool-policy','unknown-and-early-calls','undeclared_tool','out_of_phase']],engine);

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AGENT_BODY_LIMIT, AGENT_DEADLINE_MS, makeAgentHttp } from '../lib/tactic-agent-http.mjs';
+import { plan } from './model-fixture.mjs';
 
 const endpoint = 'https://playlines.test/api/tactic-agent';
 const environment = { PLAYLINES_AI_API_KEY: 'test-model-credential' };
@@ -99,6 +100,56 @@ test('TA-T28 and TA-T32: canceled or hung model cannot overwrite a replacement o
   const replay = await send(http, { ...base, sessionId: 'session-c', requestId: 'request-2', canceledRequestId: 'request-1' });
   assert.deepEqual(replay.data, replacement.data);
   t.diagnostic(JSON.stringify({ configured: AGENT_DEADLINE_MS, deadlineMs, elapsed, modelCalls: timed.data.trace.modelCalls, lateRequest: canceled.data.requestId, retainedRequest: replacement.data.requestId }));
+});
+
+test('a failed answer can be retried with the same question and confirmed requirements', async () => {
+  const http = makeAgentHttp();
+  const input = '半场，1 号突破后出球。一份记录是 2 号接球，另一份记录是 3 号接球。';
+  const record = (constraints = []) => ({ operation:'create', constraints, assumptions:[], unresolved:[] });
+  let count = 0;
+  const tool = (name, args) => Response.json({ status:'completed', output:[{
+    type:'function_call', name, call_id:`retry-call-${++count}`, arguments:JSON.stringify(args)
+  }] });
+  const { data: waiting } = await send(http, { ...base, input }, { fetcher:async (_url, request) => {
+    const { input: history } = JSON.parse(request.body);
+    if (history.length === 1) return tool('record_intent', record([
+      { field:'required_action', value:{ kind:'pass', player:'o1' }, quote:'1 号突破后出球', messageId:base.requestId }
+    ]));
+    const { blocker } = JSON.parse(history.at(-1).output);
+    return tool('ask_coach', { issueId:blocker.id, question:'这套战术由谁接球？', choices:['2 号','3 号'] });
+  } });
+  assert.equal(waiting.status,'awaiting_coach');
+
+  const answer = { ...base, input:'2 号', requestId:'answer-attempt', questionId:waiting.question.id,
+    stateRevision:waiting.stateRevision, stateToken:waiting.stateToken };
+  const { data: failed } = await send(http, answer);
+  assert.equal(failed.code,'MODEL_REQUEST_FAILED');
+  assert.equal(failed.question.id,waiting.question.id);
+  assert.equal(failed.question.stateRevision,failed.stateRevision);
+  assert.deepEqual(failed.requirements,waiting.requirements);
+
+  const retry = { ...answer, requestId:'answer-retry', stateRevision:failed.stateRevision, stateToken:failed.stateToken };
+  const { data: ready } = await send(http, retry, { fetcher:async (_url, request) => {
+    const { input: history } = JSON.parse(request.body);
+    if (history.length === 1) {
+      const context = JSON.parse(history[0].content);
+      assert.equal(context.current.text,answer.input);
+      assert.equal(context.pendingQuestion.text,waiting.question.text);
+      assert.deepEqual(context.acceptedRequirements,waiting.requirements);
+      return tool('record_intent', record());
+    }
+    const compilation = history.at(-1);
+    assert.equal(compilation.role,'developer');
+    const { requirements } = JSON.parse(compilation.content);
+    assert.deepEqual(requirements.requiredActions, [{ kind:'pass', player:'o1', target:'o2' }]);
+    const draft = plan();
+    return tool('check_tactic', { ...draft, mode:'create', frames:draft.frames.map((frame, index) => ({
+      ...frame, id:`retry-frame-${index}`, t:index
+    })) });
+  } });
+  assert.equal(ready.status,'ready');
+  assert.equal(ready.version.play.frames.at(-1).ball,'o2');
+  assert.equal(ready.trace.modelCalls,2);
 });
 
 test('TA-T33: explicit rate and concurrency thresholds recover', async (t) => {

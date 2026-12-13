@@ -42,7 +42,7 @@ const checks = {
   '29':['cancel','refresh_pending','no_auto_resend','manual_retry'],
   '30':['network_model','rate_limit','storage_failure','old_replay'],
   '31':['ready','awaiting_coach','failed','missing_body','invalid_body','invalid_reference','cross_origin','oversized'],
-  '32':['model_budget','one_repair','one_question','deadline_injected'],
+  '32':['no_call_count_limit','one_repair','one_question','deadline_injected'],
   '33':['undeclared_tool','invalid_arguments','out_of_phase','unauthorized_read','rate_or_concurrency','quota_recovery'],
   '34':['deadline_config','hosting_hard_timeout','server_env_only','scan_build_source_evidence'],
   '35':['real_search_repair','no_search_repair','summary_matches','timing_and_status'],

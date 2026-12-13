@@ -176,7 +176,7 @@
 | 入口 | 必须改动及边界 |
 |---|---|
 | 单次 AI，`/api/generate` | `lib/generation-http.mjs` → `lib/generation.mjs` 的 `generatePlan`。保留 `normalizePlan` 的结构约束，首稿与修正稿均在其后执行编排与语义复检。把可修的内容错误带路径和角色送入 `InvalidPlanError` 修正流程。两次共用现有 45 秒限时。即使各帧字段合法，红 1 无交接事件直接变为红 2 持球也必须失败。 |
-| 战术 Agent，`/api/tactic-agent` | `lib/tactic-agent.mjs` 的 `runTacticAgent` 保留 `record_intent`、必要时 `ask_coach`、按需 `search_openings`（至多 3 条）、续编先 `read_revision`、提交 `check_tactic`。在 `lib/tactic-agent-rules.mjs` 的 `checkTactic` 编译并还原 ID、时间和锁定前缀后，与 `tacticConstraints` 一起做新复检。保留具体错误，不能统一吞成 `candidate.compile`。单轮 28 秒、最多 5 次模型调用、最多 2 次候选检查，含一次修正。 |
+| 战术 Agent，`/api/tactic-agent` | `lib/tactic-agent.mjs` 的 `runTacticAgent` 保留 `record_intent`、必要时 `ask_coach`、按需 `search_openings`（至多 3 条）、续编先 `read_revision`、提交 `check_tactic`。在 `lib/tactic-agent-rules.mjs` 的 `checkTactic` 编译并还原 ID、时间和锁定前缀后，与 `tacticConstraints` 一起做新复检。保留具体错误，不能统一吞成 `candidate.compile`。单轮截止 28 秒，在截止前按需调用模型。候选检查最多 2 次，含一次自动修正。 |
 | 指定帧之后续编 | 读取教练选中的版本与锚点。锁定首帧至所选帧，含该帧的坐标、动作、球权、时间、标注和未结束职责。仅改后缀，交界处必须连续。比较前缀内容指纹，检查第一段跨界球路、未解除的屏和后续依赖。失败不产生新成功版本，原版可继续播放。 |
 
 两条入口均用服务端 `deepseek-flash`。模型输出限于允许的字段与受控动作引用。服务端自行查动作版本、计算通过状态，忽略模型自报结论。网络、超时、拒绝、无配置分开提示，不用示例替补真实模型，不因超时另开修正预算。前端收到的内容、检查摘要和进入画板的数据必须是同一候选。已有明确点名电梯门等专项能力继续回归，不占教学目录名额。
