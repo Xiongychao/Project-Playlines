@@ -121,6 +121,34 @@ test('v3 · the coach resolves ambiguity, the next turn inherits the confirmed o
   assert.deepEqual(revised.result.version.play.frames.slice(0,2),result.version.play.frames.slice(0,2));
   assert.equal(revised.result.previous.id,result.version.id);
 });
+test('v3 · stale receiver conflict cannot override a reply with both movement and finish',async()=>{
+  const request='今晚训练的半场高位挡拆，5号给1号掩护，1号借掩护向右突破后传球。有两种方案，4号接球上篮，或者5号接球上篮。';
+  const unresolved=[{kind:'conflict',field:'receiver',detail:'4 号还是 5 号接球？',alternatives:['4 号','5 号']}];
+  const first=await drive([['record_intent',{operation:'create',unresolved,claims:[
+    claim('block','screen',{by:['o5'],for:'o1'},'5号给1号掩护'),
+    claim('drive','dribble',{player:'o1'},'1号借掩护向右突破后传球')]}],
+    ({state})=>['ask_coach',{issueId:state.blocker.id,question:'由谁接球？',choices:['4 号','5 号']}]],{input:request});
+  const q=first.result;
+  assert.equal(q.status,'awaiting_coach',JSON.stringify(q.trace.tools));
+  const input='选5号顺下接球上篮。';
+  const reply=await drive([['record_intent',{operation:'create',unresolved,claims:[
+    claim('roll','roll',{player:'o5'},input),claim('finish','shot',{player:'o5'},input,'layup')]}],
+    ({snapshotId})=>['check_tactic',{snapshotId,plan:{court:'half',direction:'right',events:[
+      {id:'h',kind:'hold',actors:{player:'o1'}},
+      {id:'s',kind:'screen',actors:{by:['o5'],for:'o1',against:'d1'},after:['h']},
+      {id:'d',kind:'dribble',actors:{player:'o1'},after:['s'],zone:'right_wing'},
+      {id:'r',kind:'roll',actors:{player:'o5'},after:['d']},
+      {id:'p',kind:'pass',actors:{from:'o1',to:'o5'},after:['r']},
+      {id:'e',kind:'shot',actors:{player:'o5'},after:['p'],finish:'layup'}
+    ]}}]],
+    {input,session:q.session,questionId:q.question.id,requestId:'answer'});
+  const next=reply.observed[1];
+  assert.ok(next.allowed.includes('check_tactic'),JSON.stringify(next.state));
+  assert.ok(!next.allowed.includes('ask_coach'));
+  assert.ok(next.state.requirements.requiredActions.some(a=>a.kind==='pass'&&a.player==='o1'&&a.target==='o5'));
+  assert.equal(reply.result.status,'ready',JSON.stringify([reply.result.trace.tools,reply.result.issues]));
+  assert.deepEqual(reply.result.version.play.frames.map(f=>f.ball),['o1','o1','o1','o1','o5',null]);
+});
 test('v3 · reject model-supplied results, duplicate actors, cycles, dangling references and source spoofing',()=>{
   const changes=[p=>p.passed=true,p=>p.events[0].actors.player='d1',p=>p.events[2].actors.to='o3',
     p=>p.events[0].after=['s'],p=>p.events[0].with=['s'],p=>p.events[1].after=['missing'],

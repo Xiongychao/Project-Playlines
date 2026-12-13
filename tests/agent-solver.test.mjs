@@ -175,6 +175,27 @@ test('续编后的自动节奏与画板正式保存逐帧严格相等，保持�
   const savedTimes=createTimeline(JSON.parse(JSON.stringify(play))).times;
   assert.deepEqual(play.frames,play.frames.map((frame,i)=>({...frame,t:savedTimes[i]})));
 });
+test('突破与顺下同步时，从该帧续编继续顺下必须再靠近篮筐，底角接球人独立变化',()=>{
+  for(const direction of ['right','left']) {
+    const first=pick('roll',undefined,{direction});
+    first.events[3].after=['e1'];
+    first.events[3].with=['e2'];
+    const {play:source}=checked(first);
+    const anchor=source.frames[2];
+    assert.ok(anchor.actions.some(a=>a.kind==='roll'));
+    const radial=f=>{
+      const {x,y}=tacticAttackPositions(f,source.court,direction).o5;
+      return Math.hypot(12.425-x,7.5-y);
+    };
+    for (const zone of ['auto','rim','paint']) {
+      const plan=graph([action('roll',{player:'o5'},{zone}),pass('o1','o3','left_corner'),shot('o3','three','left_corner')],{direction});
+      const {play}=checked(plan,{source,anchor});
+      assert.deepEqual(play.frames.slice(0,3),source.frames.slice(0,3));
+      assert.ok(radial(anchor)-radial(play.frames[3])>.2);
+      assert.deepEqual(play.frames.slice(3).map(f=>f.ball),['o1','o3',null]);
+    }
+  }
+});
 test('图冲突和错误球权拒绝，不能删动作或跳过验证',()=>{
   const bad=(plan,rule,opts)=>{
     const out=solveEvents(plan,opts);

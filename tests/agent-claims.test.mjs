@@ -92,6 +92,23 @@ test('HX-04 · 只有明示委托才允许选择，明确更正撤销旧片段�
   assert.equal(run('5号三分',[{...shot('5号三分','o5'),force:'delegated'}]).code,'CLAIM_DELEGATION');
 });
 
+test('接球人的答复可以带跑位和终结。旧选项不能继续作为未解决的冲突',()=>{
+  const pending={field:'receiver',kind:'conflict',choices:['4 号','5 号']};
+  const unresolved=[{kind:'conflict',field:'receiver',detail:'选谁？',alternatives:pending.choices}];
+  for(const [text,id,finish] of [['选5号顺下接球上篮。','o5','layup'],['就让老四外弹接了投三分','o4','three'],['５号位切进来接球上篮','o5','layup']]){
+    const result=run(text,[shot(text,id,finish)],{unresolved},{pending});
+    assert.equal(result.ok,true,JSON.stringify(result));
+    assert.equal(result.receiverAnswer,id);
+    assert.deepEqual(result.args.unresolved,[]);
+    assert.equal(run(text,[],{unresolved},{pending}).code,'INTENT_FINISH');
+  }
+  for(const text of ['4号或者5号接球','别给5号','5号接球吗？','5号还是4号','选5号做掩护','5号接球，你来定','5号先别接球']){
+    const result=run(text,[],{unresolved},{pending});
+    assert.ok(!result.receiverAnswer,text);
+    assert.ok(result.args?.unresolved.some(x=>x.field==='receiver'),text);
+  }
+});
+
 test('HX-07 · 只返回可追溯的知识语义，队内术语不猜含义，动作已说明时不重问',()=>{
   const result=searchKnowledge({term:' Elevator Doors '});
   const card=result.matches[0];
