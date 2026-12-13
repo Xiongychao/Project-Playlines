@@ -310,8 +310,11 @@ async function checkUpgrade(browser, old, current, rollback) {
     await page.reload();
     assert.match(JSON.stringify((await records(page)).find(row => row.id === id).formal), /新版离线/);
     await context.setOffline(false);
-    const distribution = await page.evaluate(() => PL.competition.counts);
-    assert.deepEqual([distribution.plays,distribution.frames],[23,259]);
+    const distribution = await page.evaluate(() => ({
+      current:PL.competition.counts, historical:(PL.historicalCompetition ?? PL.competition).counts
+    }));
+    assert.deepEqual([distribution.current.plays,distribution.current.frames],[15,170]);
+    assert.deepEqual([distribution.historical.plays,distribution.historical.frames],[23,259]);
     await open(page,host.url,'fiba-spain-italy-blitz-rotate');
     assert.match(await page.locator('main').innerText(),/找不到这套战术/);
     for (const path of ['content/competition/playlines-competition-cases.json','test-results/competition-acceptance/match.js']) {

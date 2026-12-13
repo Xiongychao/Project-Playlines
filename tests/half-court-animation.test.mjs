@@ -161,7 +161,9 @@ test('preflight locks declared direction, roles, coverage and keeps implicit dur
   const locked=animationPreflight(text);
   assert.deepEqual(locked.screen,{by:'o2',beneficiary:'o1'});
   assert.deepEqual(locked.switchPlayers,['d1','d2']);
+  assert.deepEqual([locked.coverageMarker,locked.coveragePartner],['d1','d2']);
   const choices={handler:'o1',screener:'o2',marker:'d1',partner:'d2',direction:'left',coverage:'switch',outcome:'roll'};
   assert.equal(compileScreenDrill({...choices,direction:'right'},locked).ok,false);
+  assert.equal(compileScreenDrill({...choices,marker:'d2',partner:'d1'},locked).issues[0].code,'drill.intent');
   assert.equal(createTimeline(compileScreenDrill(choices,locked).play).duration,8);
 });

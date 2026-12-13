@@ -109,10 +109,10 @@ try {
     assert.equal(await third.getAttribute('aria-pressed'), 'true');
     assert.equal(await frame.locator('[data-player]').count(), 10);
     assert.match(await frame.locator('#possession').innerText(), /2 号持球/);
-    assert.match(await frame.locator('#clock').innerText(), /2\.0 \/ 2\.0 s/);
+    assert.match(await frame.locator('#clock').innerText(), /8\.000 \/ 8\.000 s/);
   });
   await frame.getByRole('button', { name: '后退 0.1 秒' }).click();
-  assert.match(await frame.locator('#clock').innerText(), /1\.9 \/ 2\.0 s/);
+  assert.match(await frame.locator('#clock').innerText(), /7\.900 \/ 8\.000 s/);
   const desktopPreview = await checkCourt(frame.locator('#court svg'), 500);
   if (screenshots) await page.locator('.creator-result').screenshot({ path: join(screenshots, 'ai-preview-1440.png') });
   await page.setViewportSize(phone);
@@ -123,7 +123,7 @@ try {
   const next = frame.getByRole('button', { name: '前进 0.1 秒' });
   await next.scrollIntoViewIfNeeded();
   await next.click();
-  await eventually(async () => assert.match(await frame.locator('#clock').innerText(), /2\.0 \/ 2\.0 s/));
+  await eventually(async () => assert.match(await frame.locator('#clock').innerText(), /8\.000 \/ 8\.000 s/));
   if (screenshots) await page.locator('.creator-result').screenshot({ path: join(screenshots, 'ai-preview-390.png') });
   assert.deepEqual(seen, [{ request: '/responses', prompt }]);
   const downloaded = page.waitForEvent('download');
@@ -139,13 +139,13 @@ try {
   assert.match(await portable.locator('#source').innerText(), /AI 生成/);
   const desktopExport = await checkCourt(portable.locator('#court svg'), 500);
   await portable.getByRole('button', { name: '前进 0.1 秒' }).click();
-  assert.match(await portable.locator('#clock').innerText(), /1\.1 \/ 2\.0 s/);
+  assert.match(await portable.locator('#clock').innerText(), /4\.100 \/ 8\.000 s/);
   if (screenshots) await portable.screenshot({ path: join(screenshots, 'ai-export-1440.png'), fullPage: true });
   await portable.setViewportSize(phone);
   const phoneExport = await checkCourt(portable.locator('#court svg'), 330);
   checkTouchTargets(phoneExport);
   await portable.getByRole('button', { name: '后退 0.1 秒' }).click();
-  assert.match(await portable.locator('#clock').innerText(), /1\.0 \/ 2\.0 s/);
+  assert.match(await portable.locator('#clock').innerText(), /4\.000 \/ 8\.000 s/);
   if (screenshots) await portable.screenshot({ path: join(screenshots, 'ai-export-390.png'), fullPage: true });
   await portableContext.close();
   await page.getByRole('button', { name: '在画板中编辑' }).click();
