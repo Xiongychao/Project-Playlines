@@ -1,13 +1,15 @@
 # 教练战术 Agent
 
-在首页进入「AI 生成」，再选择「战术 Agent」。教练可以描述一套五对五战术，回答会改变战术结果的问题，在回放中选中关键帧后续编。使用「在画板中编辑」打开当前选中版本，沿用画板的正式保存流程。已保存的作品从「我的战术」重开。
+从首页进入「战术 Agent」。教练可以描述一套五对五战术，回答会改变战术结果的问题，在回放中选中关键帧后续编。使用「在画板中编辑」打开当前选中版本，沿用画板的正式保存流程。已保存的作品从「我的战术」重开。
 
 ## 实现
 
 - `web/agent.js` 将对话、问题、两版回放和续编锚点保存到当前浏览器。未完成请求会恢复输入，等待教练主动发送。回放使用共用球场和时间线，可切换版本及按 0.1 秒步进。画板使用当前选中版本的独立草稿。
 - `api/tactic-agent.mjs` 和 `lib/tactic-agent-http.mjs` 提供同源 `POST /api/tactic-agent`。请求绑定会话、状态版本和请求 ID。签名快照带有已校验版本，可在刷新后提交所选版本和帧。同一服务实例合并重复请求，并校验过期问题、输入长度、来源、并发和频率。
-- `lib/tactic-agent.mjs` 用 `deepseek-flash` Responses 接口驱动 `record_intent`、`ask_coach`、`search_openings`、`read_revision`、`check_tactic`。模型按意图和工具结果推进，每轮调用次数不限，整轮截止时间为 28 秒。首次送检的战术可自动修稿一次，工具格式更正与实质修稿分别记录。相同指令、问题和锚点重试时，上一稿的关键差异会进入模型上下文。
-- Agent 先从自然语言提取有原文依据的角色、动作及先后。关键选择缺失时逐项询问，保留已经确认的要求；普通站位和节奏由模型补足。编排开始时向模型提供经过服务端确认的约束和授权来源。战术共用关键帧草稿工具，模型提交站位、动作、路径和球权。草稿可以用面向进攻篮筐的米制坐标、延续上一帧的站位和相对于两人连线的定位，程序按实际球场映射左右两向。续编仍由服务端锁定原始前缀。
+- `lib/tactic-agent.mjs` 用 `deepseek-flash` Responses 接口。Node 和 Worker 默认启用 v3。每轮不设模型调用次数上限，整轮截止时间为 28 秒。首次送检的战术可自动修稿一次，工具格式更正与实质修稿分别记录。相同指令、问题和锚点重试时，上一稿的关键差异会进入模型上下文。
+- 模型按当前会话可用的工具推进。记录意图、澄清、查知识、查开场和读取续编点分别使用 `record_intent`、`ask_coach`、`search_knowledge`、`search_openings` 和 `read_revision`。编排可选用 `inspect_court`、`create_action`、`update_action`、`simulate`、`preview`。已有完整动作计划可直接送 `check_tactic`。只有服务端校验通过才生成可播放版本。
+- `lib/agent-claims.mjs` 将球员、动作和先后关系绑定到原话，关键歧义主动询问并继承答案。`lib/agent-events.mjs` 约束动作之间的依赖和并行关系，`lib/agent-solver.mjs` 在实际球场上求解站位与轨迹。续编锁定原前缀，后段用与编辑保存相同的时间轴生成时间戳。
+- `lib/agent-opening.mjs` 在展开前及生成后复核开场。普通半场默认外线发起，弱侧接应距篮心不超过 8.5 米、距最近队友不超过 5.5 米。按防守职责量测篮侧、间距及横移。教练明示的特殊位置和历史作品分别处理。
 - `lib/tactic-agent-rules.mjs` 校验五对五阵容、坐标、时序、连续动作、球权和已确认的战术约束。电梯门的检验包括无球穿过开门段、两人合门站稳、延阻追防人、接球和出手顺序。指定三分还核对实际三分线外的出手点。校验阶段集中返回能定位到帧和球员的差异。
 - `scripts/build.mjs` 给 Node 和 Worker 提供相同的已审核开场投影。原教学库继续加载既有正式清单。构建标识同时覆盖前端资产、教学数据和 Agent 服务端代码。
 
@@ -25,6 +27,8 @@
 | TA-R10 | 构建追溯、公开发布和逐项证据 | TA-T34、TA-T37–T38、TA-T43–T44 |
 
 ## 运行与复验
+
+用 `PLAYLINES_URL=http://127.0.0.1:4469/ PLAYLINES_QA_VIEWS=desktop,portrait,landscape node tests/tactic-agent/five-live.mjs` 在全新浏览器会话中跑电梯门、挡拆顺下、左攻挡拆外弹、传切回传和突破分球。选择已配置真实模型的服务地址。用 `PLAYLINES_QA_OUT` 指定新的证据目录。脚本按实际 SVG 的场线坐标复验五组对位、球权、动作、出手、步进和刷新。手机使用触控视口模拟。
 
 `node --test tests/tactic-agent-{engine,rules,http}.test.mjs` 运行工具、模型调用与校验回归。启动本机带在线模型的服务后，`PLAYLINES_URL=http://127.0.0.1:4469/ node tests/tactic-agent/natural-language-live.mjs` 复跑真实模型的桌面、手机视口原话、改写和追问答复。
 

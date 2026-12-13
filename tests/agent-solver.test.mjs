@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { solveEvents } from '../lib/agent-solver.mjs';
 import { checkOpening } from '../lib/agent-opening.mjs';
+import { createTimeline } from '../lib/timeline-core.mjs';
 import { checkTactic, tacticAttackPositions } from '../lib/tactic-agent-rules.mjs';
 
 const action=(kind,actors,changes={})=>({kind,actors,zone:'auto',requires:[],with:[],...changes});
@@ -162,6 +163,17 @@ test('续编以接球锚点为起点，锁定前缀、旧版屏与原时间',()=
   assert.deepEqual(play.frames.slice(0,4),copy.frames.slice(0,4));
   assert.deepEqual(play.screens,source.screens);
   assert.equal(play.frames.at(-1).t,source.frames.at(-1).t);
+});
+test('续编后的自动节奏与画板正式保存逐帧严格相等，保持原前缀',()=>{
+  const {play:source}=checked(pick());
+  const anchor=source.frames[2], original=structuredClone(source);
+  const plan=graph([action('roll',{player:'o5'}),pass('o1','o3','left_corner'),shot('o3','three','left_corner')]);
+  const {play}=checked(plan,{source,anchor});
+  assert.deepEqual(source,original);
+  assert.deepEqual(play.frames.slice(0,3),original.frames.slice(0,3));
+  assert.deepEqual(play.frames.map(f=>f.t),[0,1.6,3.2,4.8,6.4,8]);
+  const savedTimes=createTimeline(JSON.parse(JSON.stringify(play))).times;
+  assert.deepEqual(play.frames,play.frames.map((frame,i)=>({...frame,t:savedTimes[i]})));
 });
 test('图冲突和错误球权拒绝，不能删动作或跳过验证',()=>{
   const bad=(plan,rule,opts)=>{
