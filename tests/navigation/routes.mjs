@@ -109,11 +109,15 @@ cases['NAV-T01'] = async ({page, origin, press, back, home, checkpoint}) => {
 };
 
 cases['NAV-T03'] = async ({page, origin, press, back, checkpoint, env}) => {
-  const fixtures = [
+  await go(page,origin,'#teaching');
+  const halfCourt = await page.evaluate(()=>PL.teachingCatalog?.dataVersion === 'half-court-v1');
+  const fixtures = halfCourt ? [
+    {tab:'defense',category:'低位夹击',source:'CBA 案例',tag:'协防',q:'低位接球',id:'hc-v1-cba-post-double'},
+    {tab:'offense',category:'牛角',source:'NBA 案例',tag:'后门反跑',q:'后门反跑',id:'hc-v1-nba-spurs-horns-backdoor'},
+  ] : [
     {tab:'defense',category:'低位夹击',source:'CBA 案例',tag:'内线夹击',q:'低位接球',id:'cba-post-double'},
     {tab:'offense',category:'Horns 双牛角',source:'NBA 案例',tag:'后门空切',q:'后门反跑',id:'nba-spurs-horns-backdoor'},
   ];
-  await go(page,origin,'#teaching');
   const restored = [];
   for (const setup of fixtures) {
     const initial = await configure(page,press,setup);
@@ -134,15 +138,16 @@ cases['NAV-T03'] = async ({page, origin, press, back, checkpoint, env}) => {
   await checkpoint(1,restored.map(({id,method,visit})=>({id,method,visit})));
   await checkpoint(2,restored);
   await press(page.locator('[data-clear]'));
-  const card = player(page,'nba-spurs-horns-backdoor');
+  const scrollId = halfCourt ? 'hc-v1-ar-01' : 'nba-spurs-horns-backdoor';
+  const card = player(page,scrollId);
   await openDetails(page,card);
   const before = await position(page);
   assert.ok(before > 20);
   await press(card); await press(back()); await waitRoute(page,'teaching');
   const after = await position(page);
   near(after,before);
-  if (env === 'D') assert.equal(await focus(page),'#player?id=nba-spurs-horns-backdoor');
-  await press(card); await waitHash(page,'#player?id=nba-spurs-horns-backdoor');
+  if (env === 'D') assert.equal(await focus(page),`#player?id=${scrollId}`);
+  await press(card); await waitHash(page,`#player?id=${scrollId}`);
   await checkpoint(3,{before,after,viewport:profiles[env].viewport,reentered:new URL(page.url()).hash});
 };
 
@@ -222,11 +227,16 @@ cases['NAV-T06'] = async ({page, origin, press, back, checkpoint}) => {
     edited.push({id,method,expected});
   }
   await go(page,origin,'#teaching?side=defense');
+  const halfCourt = await page.evaluate(()=>PL.teachingCatalog?.dataVersion === 'half-court-v1');
+  const branchLessonId = halfCourt ? 'hc-v1-wnba-hedge-low-help' : 'defense';
+  const postLessonId = halfCourt ? 'hc-v1-cba-post-double' : 'cba-post-double';
+  const branchControl = halfCourt ? action(page,'compare-phase') : page.getByRole('button',{name:'绕后',exact:true});
   const copied = [];
-  for (const id of ['defense','cba-post-double']) {
+  for (const id of [branchLessonId,postLessonId]) {
     await press(player(page,id));
-    if (id==='defense') await press(page.getByRole('button',{name:'绕后',exact:true}));
-    await page.locator('[data-ui="range"]').fill('1.3');
+    if (id===branchLessonId) await press(branchControl);
+    const momentToSeek = id===branchLessonId && halfCourt ? '2.1' : '1.3';
+    await page.locator('[data-ui="range"]').fill(momentToSeek);
     const moment = await clock(page);
     const source = await page.evaluate(id=>PL.getPlay(id),id);
     await press(action(page,'copy'));
@@ -237,10 +247,18 @@ cases['NAV-T06'] = async ({page, origin, press, back, checkpoint}) => {
     await field(page,'note').fill(`导航副本 ${id}`);
     await press(back()); await waitHash(page,`#player?id=${id}`);
     near(await clock(page),moment,.002);
-    if (id==='defense') assert.equal(await page.getByRole('button',{name:'绕后',exact:true}).getAttribute('aria-pressed'),'true');
+    if (id===branchLessonId) assert.equal(await branchControl.getAttribute('aria-pressed'),'true');
     assert.deepEqual(await page.evaluate(id=>PL.getPlay(id),id),source);
     const copy = (await records(page)).find(row=>row.id===copyId).draft;
-    const original = id==='defense' ? source.scenarios.find(s=>s.name==='绕后').frames : source.frames;
+    let original = source.frames;
+    if (id===branchLessonId && !halfCourt) original = source.scenarios.find(s=>s.name==='绕后').frames;
+    if (id===branchLessonId && halfCourt) {
+      const {comparison,phases} = source;
+      const replaced = phases[comparison.phase].last;
+      original = source.frames.map((frame,index)=>index===replaced ? comparison.frame : frame);
+      assert.equal(copy.sourceBranch,comparison.id);
+      assert.deepEqual(copy.frames[replaced].actions,original[replaced].actions);
+    }
     assert.deepEqual(copy.frames.map(f=>f.id),original.map(f=>f.id));
     if (source.caseRef) assert.equal(copy.caseRef.id,source.caseRef.id);
     copied.push({id,copyId,moment,frames:copy.frames.map(f=>f.id),caseId:copy.caseRef?.id,note:copy.frames[0].note});
@@ -250,7 +268,7 @@ cases['NAV-T06'] = async ({page, origin, press, back, checkpoint}) => {
   await checkpoint(2,copied);
   await press(homeFor(page)); await waitRoute(page,'personal');
   await press(editor(page,copied[0].copyId));
-  assert.equal(await field(page,'note').inputValue(),'导航副本 defense');
+  assert.equal(await field(page,'note').inputValue(),`导航副本 ${branchLessonId}`);
   for (const {id,formal} of before) assert.deepEqual((await records(page)).find(r=>r.id===id).formal,formal);
   await checkpoint(3,{restoredNote:await field(page,'note').inputValue(),formalIds:before.filter(r=>r.formal).map(r=>r.id)});
 

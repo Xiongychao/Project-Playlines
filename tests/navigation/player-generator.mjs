@@ -51,6 +51,8 @@ async function playerState(page) {
       step: Number(root.querySelector('[data-ui="step-select"]').value), speed: Number(selected('speed')),
       ball: root.querySelector('[data-command="ball"]').getAttribute('aria-pressed'),
       notes: root.querySelector('[data-command="notes"]').getAttribute('aria-pressed'),
+      comparison: root.querySelector('[data-command="compare-phase"]')?.getAttribute('aria-pressed') ?? null,
+      routes: root.querySelector('[data-command="routes"]')?.getAttribute('aria-pressed') ?? null,
       play: root.querySelector('[data-command="play"]').dataset.label,
       court: root.querySelector('[data-ui="board"] svg').dataset.courtType,
     };
@@ -94,15 +96,26 @@ async function verifyPaused(page, expected) {
 async function checkPlayer({ page, hit, pass, shot }) {
   await page.goto(new URL('#teaching', base).href);
   await hit(page.locator('[data-tab="defense"]'));
-  await hit(card(page, 'defense'));
-  const expected = await configure(page, hit, 'under');
+  const halfCourt = await page.evaluate(()=>PL.teachingCatalog?.dataVersion === 'half-court-v1');
+  const defenseId = halfCourt ? 'hc-v1-wnba-hedge-low-help' : 'defense';
+  await hit(card(page, defenseId));
+  let expected;
+  if (halfCourt) {
+    await hit(command(page,'compare-phase'));
+    await hit(command(page,'speed','1.5'));
+    await hit(command(page,'routes'));
+    await page.locator('[data-ui="range"]').fill('1.7');
+    await hit(command(page,'next-step'));
+    expected = await playerState(page);
+    assert.deepEqual([expected.t,expected.speed,expected.comparison,expected.routes],[1.8,1.5,'true','false']);
+  } else expected = await configure(page, hit, 'under');
   await hit(command(page, 'related'));
-  assert.equal(currentId(page), 'roll');
+  assert.equal(currentId(page), halfCourt ? 'hc-v1-nba-suns-spain-roll' : 'roll');
   assert.equal(await back(page).innerText(), '返回上一战术');
   const relatedEvidence = await shot('T05-related-source');
   await hit(back(page));
-  await page.waitForURL(url => url.hash === '#player?id=defense');
-  pass('NAV-T05.1', '返回上一战术回到绕后 1.3 s、0.1 s 步长、1.5× 和暂停', await verifyPaused(page, expected),
+  await page.waitForURL(url => url.hash === `#player?id=${defenseId}`);
+  pass('NAV-T05.1', `返回上一战术回到绕后 ${halfCourt ? '1.8' : '1.3'} s、0.1 s 步长、1.5× 和暂停`, await verifyPaused(page, expected),
     [relatedEvidence, await shot('T05-return-defense')]);
 
   await hit(home(page));
@@ -285,9 +298,9 @@ async function checkCreator({ page, context, hit, pass, shot, environmentId }) {
       if (key !== 'browser') throw error;
     }
   });
-  const creatorLink = page.getByRole('link', { name: 'AI 生成', exact: true });
+  const creatorLink = page.getByRole('link', { name: /^(单次 )?AI 生成$/ });
   const idea = page.getByLabel('你的战术需求');
-  const submit = page.getByRole('button', { name: '生成战术应用' });
+  const submit = page.getByRole('button', { name: /^(生成战术应用|生成中…)$/ });
   const open = page.getByRole('button', { name: '在画板中编辑' });
   const result = page.locator('.creator-result h2');
   const resultSource = page.locator('.creator-result small');

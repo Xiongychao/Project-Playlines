@@ -165,6 +165,14 @@ async function formalSave(ctx) {
     await field(page,'set-ball').selectOption('o1');
     await press(ed(page,'add'),ctx.mobile);
     await field(page,'set-ball').selectOption('o4');
+    const versioned = await page.evaluate(id=>Boolean(PL.getDraft(id)?.animationVersion),created);
+    if (versioned) {
+      await press(ed(page,'tool:pass'),ctx.mobile);
+      await field(page,'action-player').selectOption('o1');
+      await field(page,'action-target').selectOption('o4');
+      await press(ed(page,'confirm-action'),ctx.mobile);
+      await press(ed(page,'select:o4'),ctx.mobile);
+    }
     const active=()=>page.locator('.ed-frame-select[aria-current="step"]').getAttribute('data-ed');
     assert.equal(await active(),'frame:1');
     const count=await historyLength(page);

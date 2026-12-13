@@ -155,3 +155,15 @@
   .ed-strip{padding-block:9px}
   .ed-frame-tile{width:132px;flex-basis:132px}
 }
+.ed-screens ul,.ed-validation ul{display:grid;gap:7px;margin:8px 0;padding-left:16px}
+.ed-screens li,.ed-validation li{font-size:12px;overflow-wrap:anywhere}
+.ed-screens .ed-button,.ed-validation .ed-button{white-space:normal}
+.ed-validation summary,.ed-inspector-section>summary{cursor:pointer;font-weight:650;font-size:13px}
+.ed-validation .ed-field{margin-top:6px}
+.ed-inspector-section>form[data-edform="defense"]{display:grid;gap:8px;margin-top:10px}
+.ed-offcourt,[data-ed-draft-controls]{flex-wrap:wrap}
+[data-ed-draft-controls]{display:inline-flex;gap:6px}
+[data-ed-template-board]{margin-block:10px}
+.ed-modal [data-field="template-time"]{padding-inline:0}
+.ed-court [data-screen-id]{cursor:grab;touch-action:none}
+.ed-court.dragging [data-screen-id]{cursor:grabbing}

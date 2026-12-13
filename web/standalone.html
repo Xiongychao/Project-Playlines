@@ -18,6 +18,7 @@
         <button type="button" id="next" aria-label="前进 0.1 秒">+0.1 s</button>
         <label class="slider"><span>回放进度</span><input id="time" type="range" min="0" max="0" step="0.001" value="0"></label>
         <output id="clock" for="time"></output>
+        <label id="speed-control" hidden>倍速 <select id="speed" aria-label="回放倍速"></select></label>
       </div>
       <div id="frames" class="frame-tabs" aria-label="关键帧"></div>
       <aside class="current"><strong id="frame-title"></strong><span id="possession"></span><p id="frame-note"></p></aside>

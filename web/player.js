@@ -3,10 +3,8 @@
 
   const PL = window.PL;
   const steps = [0.1, 0.2, 0.3, 0.5, 0.8, 1];
-  const motionKinds = new Set(['run', 'dribble', 'defend', 'over', 'under', 'roll', 'pop', 'stepback', 'baseline']);
   const tabLabels = { play: '回放', images: '图片', steps: '步骤', text: '文字' };
   const tolerance = 0.0005;
-  const eventPrecision = 1e-9;
   const emptyFrame = { title: '起始站位', players: [], actions: [], ball: null };
   const esc = (value) => PL.escape(value ?? '');
   const icon = (name) => PL.icon(name, 16) || '';
@@ -43,141 +41,10 @@
     return `第 ${index + 1} 帧${showTime ? ` · ${displayTime(timing.times[index])} 秒` : ''}`;
   }
 
-  function buildTiming(frames, mode) {
-    const segments = frames.map((frame, index) => {
-      if (index === 0) return 0;
-      const duration = Number(frame.duration);
-      if (mode === 'duration' && Number.isFinite(duration) && duration > 0) return duration;
-      return 1;
-    });
 
-    const anchors = [];
-    if (mode === 'clock') {
-      frames.forEach((frame, index) => {
-        const number = Number(frame.clock);
-        const prior = anchors.at(-1);
-        if (frame.clock == null || frame.clock === '' || !(number >= 0 && number <= 24)) return;
-        if (prior && prior.value <= number) return;
-        if (prior) {
-          const length = (prior.value - number) / (index - prior.index);
-          segments.fill(length, prior.index + 1, index + 1);
-        }
-        anchors.push({ index, value: number });
-      });
-    }
-
-    let total = 0;
-    const times = segments.map((length) => (total += length));
-    return { times, total, anchors, mode };
-  }
-
-  function clockAt(timing, time) {
-    const { anchors, times } = timing;
-    const right = anchors.findIndex((anchor) => times[anchor.index] >= time - tolerance);
-    if (right < 0) return null;
-    const current = anchors[right];
-    const currentTime = times[current.index];
-    if (Math.abs(time - currentTime) < tolerance) return current.value;
-    if (right === 0) return null;
-    return current.value + currentTime - time;
-  }
-
-  function movementPortion(player, start, flight, release, ratio) {
-    const origin = flight?.points?.[0];
-    if (!origin || flight.player !== player.id || PL.actionKind(flight.kind) === 'rebound') return ratio;
-    const before = Math.hypot(origin[0] - start.x, origin[1] - start.y);
-    const after = Math.hypot(origin[0] - player.x, origin[1] - player.y);
-    return after <= before ? Math.min(1, ratio / release) : Math.max(0, (ratio - release) / (1 - release));
-  }
-
-  function authorMovement(path, anchor, phase, ratio) {
-    const portion = PL.courtPathProgress(path, anchor);
-    if (phase > 0 && ratio <= phase) return portion * ratio / phase;
-    if (phase < 1) return portion + (1 - portion) * (ratio - phase) / (1 - phase);
-    return portion;
-  }
-
-  function eventPlayback(event, ratio, previousBall) {
-    // Times are computed from decimal durations; the same contact is reachable by seek, step and playback.
-    const reached = phase => ratio + eventPrecision >= phase;
-    if (!reached(event.release)) return { ball: previousBall, flying: null, eventPhase: 'before' };
-    if (!reached(event.contact)) {
-      const portion = (ratio - event.release) / (event.contact - event.release);
-      return {
-        ball: null, flying: PL.flightOnCourt(PL.eventAction(event), Math.max(0, portion)), eventPhase: 'flight',
-      };
-    }
-    const ball = PL.eventOutcome(event);
-    const { after } = PL.eventAction(event);
-    const flying = !ball && after && event.contact < 1
-      ? PL.sampleCourtPath(after, Math.max(0, (ratio - event.contact) / (1 - event.contact))) : null;
-    return { ball, flying, eventPhase: 'contact' };
-  }
-
-  function seekFrame(frames, times, time, geometry) {
-    const nodePrecision = index => PL.transitionEvent(frames[index]) || PL.transitionEvent(frames[index + 1])
-      ? eventPrecision : tolerance;
-    const nextIndex = times.findIndex((value, index) => value >= time - nodePrecision(index));
-    if (nextIndex < 0) return { frame: frames.at(-1), index: frames.length - 1, atNode: true };
-    const next = frames[nextIndex];
-    const event = PL.transitionEvent(next);
-    if (nextIndex === 0 || Math.abs(time - times[nextIndex]) < nodePrecision(nextIndex)) {
-      const looseBall = event?.result === 'loose' ? PL.eventAction(event).after?.at(-1) : null;
-      const settled = event ? { ball: PL.eventOutcome(event), flying: null, eventPhase: 'settled', ...(looseBall ? { looseBall } : {}) } : {};
-      return { frame: { ...next, ...settled, actions: actionsOf(next) }, index: nextIndex, atNode: true };
-    }
-
-    const previous = frames[nextIndex - 1];
-    const ratio = (time - times[nextIndex - 1]) / (times[nextIndex] - times[nextIndex - 1]);
-    const actions = actionsOf(next);
-    const movement = next.motionActions ? actions.concat(next.motionActions) : actions;
-    const flight = event ? null : next.ballAction || movement.find(action => PL.isBallRouteAction(action) && action.points?.length > 1);
-    const flightKind = flight && PL.actionKind(flight.kind);
-    const isShot = ['shot', 'pullup'].includes(flightKind);
-    const release = isShot ? 0.55 : flightKind === 'rebound' ? 0.12 : 0.2;
-    const players = next.players.map((player) => {
-      const start = previous.players.find(({ id }) => id === player.id);
-      if (!start || start.placed === false || player.placed === false) return player;
-      const action = movement.find(({ player: actor, kind }) => actor === player.id && motionKinds.has(PL.actionKind(kind)));
-      const path = [[start.x, start.y], ...(action?.points?.slice(1, -1) || []), [player.x, player.y]];
-      let portion = movementPortion(player, start, flight, release, ratio);
-      if (player.id === event?.from) portion = authorMovement(path, event.points[0], event.release, ratio);
-      else if (player.id === event?.target) portion = authorMovement(path, event.points.at(-1), event.contact, ratio);
-      else if (next.ballEvent && flight?.player === player.id && flightKind !== 'rebound' && flight.points?.length) {
-        portion = authorMovement(path, flight.points[0], release, ratio);
-      }
-      const [x, y] = PL.sampleCourtPath(path, portion);
-      const inbound = player.inbound || start.inbound;
-      return { ...player, ...(inbound ? { inbound } : {}), x, y };
-    });
-
-    if (event) {
-      return { frame: { ...next, players, actions, ...eventPlayback(event, ratio, previous.ball) }, index: nextIndex, atNode: false };
-    }
-    let ball = previous.ball;
-    let flying = null;
-    if (flight && ratio >= release) {
-      flying = PL.flightOnCourt(flight, (ratio - release) / (1 - release), geometry);
-      if (flying) ball = null;
-    }
-
-    return { frame: { ...next, players, ball, flying, actions }, index: nextIndex, atNode: false };
-  }
-
-  PL.makeTimeline = (play, sourceFrames = play.frames) => {
-    const frames = sourceFrames?.length ? sourceFrames : [emptyFrame];
-    const mode = ['duration', 'clock'].includes(play.timeMode) ? play.timeMode : 'auto';
-    const timing = buildTiming(frames, mode);
-    const geometry = { court: play.court, direction: play.direction };
-    const bounds = (time) => Number.isFinite(time) ? Math.max(0, Math.min(timing.total, time)) : 0;
-    return {
-      duration: timing.total,
-      times: timing.times,
-      mode,
-      at: (time) => seekFrame(frames, timing.times, bounds(time), geometry),
-      clockAt: (time) => clockAt(timing, bounds(time)),
-    };
-  };
+  PL.makeTimeline = (play, sourceFrames = play.frames) => window.PlaylinesTimeline.createTimeline(play, sourceFrames);
+  PL.animationVersion = 'half-court-v1';
+  PL.playbackSpeeds = Object.freeze([0.2, 0.5, 1, 1.2, 1.5, 2]);
 
   function loadSettings(id) {
     try {
@@ -322,11 +189,15 @@
 
   PL.renderPlayer = function renderPlayer(root, play, route) {
     const preview = route.preview;
+    const versioned = play.animationVersion === PL.animationVersion;
+    const phases = versioned ? (play.phases || []) : [];
+    const comparison = versioned ? play.comparison : null;
+    const speeds = versioned ? PL.playbackSpeeds : [0.5, 1, 1.5];
     const scenarios = play.scenarios || [];
     const isPersonal = play.side === 'personal' || !play.side;
     const source = caseDetails(play);
     const branches = (isPersonal || play.side === 'defense') && scenarios.length > 0;
-    const roleFilter = isPersonal ? 'all' : play.side;
+    const roleFilter = isPersonal || versioned ? 'all' : play.side;
     const optionsForFilter = [
       ['all', '全部'], ['offense', '只看进攻线路'], ['defense', '只看防守线路'],
     ];
@@ -336,16 +207,24 @@
     const requestedScenario = route.snapshot
       ? settings.scenario
       : route.scenario ?? (preview || route.restart === '1' ? null : saved.scenario);
+    const previewSpeed = preview ? Number(route.speed) : NaN;
+    const previewActors = preview && typeof route.actors === 'string'
+      ? [...new Set(route.actors.split(',').filter(id => /^[od][1-5]$/.test(id)))] : [];
+    const keepClip = (!preview || route.snapshot) && route.restart !== '1';
     const state = {
-      tab: isPersonal && !preview && Object.hasOwn(tabLabels, requestedTab) ? requestedTab : 'play',
+      tab: (isPersonal || versioned) && !preview && Object.hasOwn(tabLabels, requestedTab) ? requestedTab : 'play',
       scenario: scenarios.find((scenario) => scenario.id === requestedScenario)?.id ?? scenarios[0]?.id,
       filter: isPersonal && optionsForFilter.some(([filter]) => filter === settings.filter) ? settings.filter : roleFilter,
-      step: steps.includes(settings.step) ? settings.step : 0.5,
+      step: versioned ? 0.1 : steps.includes(settings.step) ? settings.step : 0.5,
       mode: settings.mode === 'frames' ? 'frames' : 'time',
-      speed: [0.5, 1, 1.5].includes(settings.speed) ? settings.speed : 1,
+      speed: speeds.includes(previewSpeed) ? previewSpeed : speeds.includes(settings.speed) ? settings.speed : 1,
       t: 0,
       playing: false,
-      showBall: settings.showBall === true,
+      showBall: previewActors.length > 0 || (settings.showBall ?? versioned),
+      showRoutes: previewActors.length > 0 || settings.showRoutes !== false,
+      focusRoles: previewActors.length > 0 || Boolean(settings.focusRoles),
+      phase: keepClip && phases[settings.phase] ? settings.phase : -1,
+      compare: Boolean(keepClip && comparison && settings.compare),
       notes: settings.notes === true,
       present: false,
       modal: null,
@@ -359,28 +238,41 @@
     let nativePresentation = false;
     let imageTrigger;
     const currentScenario = () => scenarios.find((scenario) => scenario.id === state.scenario);
+    const activePhase = () => phases[state.phase];
+    const lowerBound = () => timing.times[activePhase()?.first] ?? 0;
+    const upperBound = () => timing.times[activePhase()?.last] ?? timing.duration;
+    const boundTime = time => Math.max(lowerBound(), Math.min(upperBound(), time));
+    const displayProgress = value => versioned ? Number(value).toFixed(3) : displayTime(value);
+    const rangeValue = value => versioned ? Number(value.toFixed(3)) : value;
+    const phaseForTime = time => activePhase() || phases.find(phase => time <= timing.times[phase.last] + 1e-9);
 
     function populateFrames() {
       frames = currentScenario()?.frames || play.frames || [];
       if (!frames.length) frames = [emptyFrame];
+      if (state.compare && comparison && phases[comparison.phase]) {
+        const index = phases[comparison.phase].last;
+        frames = frames.map((frame, position) => position === index ? comparison.frame : frame);
+      }
       timing = PL.makeTimeline(play, frames);
     }
 
     populateFrames();
     if (route.snapshot && Number.isFinite(settings.t)) {
-      state.t = Math.max(0, Math.min(timing.duration, settings.t));
+      state.t = boundTime(settings.t);
     } else if (route.frameIndex != null && timing.times[Number(route.frameIndex)] != null) {
       state.t = timing.times[Number(route.frameIndex)];
     } else if (!preview && route.restart !== '1' && (!route.scenario || route.scenario === saved.scenario)) {
-      state.t = Number.isFinite(saved.t) ? Math.max(0, Math.min(timing.duration, saved.t)) : 0;
+      state.t = Number.isFinite(saved.t) ? boundTime(saved.t) : lowerBound();
     }
+    if (route.at != null && route.at !== '' && Number.isFinite(Number(route.at))) state.t = boundTime(Number(route.at));
 
     function snapshot() {
-      const { tab, scenario, t, filter, step, mode, speed, showBall, notes } = state;
-      return { tab, scenario, t, filter, step, mode, speed, showBall, notes };
+      const { tab, scenario, t, filter, step, mode, speed, showBall, notes, showRoutes, focusRoles, phase, compare } = state;
+      return { tab, scenario, t, filter, step, mode, speed, showBall, notes, ...(versioned && { showRoutes, focusRoles, phase, compare }) };
     }
 
     function rememberPlayback() {
+      if (preview && (previewActors.length || Number.isFinite(previewSpeed))) return;
       const { tab, ...settings } = snapshot();
       if (preview) {
         const { scenario, t } = loadSettings(play.id);
@@ -390,11 +282,23 @@
     }
 
     function courtOptions(filter = state.filter) {
-      return { court: play.court, direction: play.direction, filter, showBall: state.showBall };
+      const source = versioned ? { ...play, ...currentScenario() } : {};
+      return { ...source, court: play.court, direction: play.direction, filter, showBall: state.showBall };
     }
 
     function draw(frame, opts = {}) {
       return PL.court({ ...frame, actions: actionsOf(frame) }, { ...courtOptions(), ...opts });
+    }
+
+    function frameAt(index) {
+      return versioned ? timing.at(timing.times[index]).frame : frames[index];
+    }
+
+    function representativeTime(phase) {
+      const start = timing.times[phase.first];
+      const end = timing.times[phase.last];
+      const explicit = phase.representativeAt;
+      return Number.isFinite(explicit) && explicit >= start && explicit <= end ? explicit : (start + end) / 2;
     }
 
     function button(label, command, options = {}) {
@@ -425,7 +329,7 @@
 
     function renderPage() {
       const { aspectRatio } = PL.courtGeometry(play.court, play.direction);
-      root.innerHTML = `<article class="pl-page${state.present ? ' pl-present' : ''}" style="--court-ratio: ${aspectRatio}" aria-label="战术播放器">
+      root.innerHTML = `<article class="pl-page${state.present ? ' pl-present' : ''}"${versioned ? ' data-animation-version="half-court-v1"' : ''} style="--court-ratio: ${aspectRatio}" aria-label="战术播放器">
         <header class="pl-head">
           <div>
             <div class="pl-crumb">${esc(preview ? '草稿预览' : sideLabel[play.side] || '正式战术')}</div>
@@ -435,14 +339,15 @@
           </div>
           <div class="pl-head-actions">
             <div class="pl-actions-extra">
-              ${!preview && isPersonal && play.id !== 'action-lab' ? button('继续编辑', 'edit', { glyph: 'edit' }) : !isPersonal ? button('复制到我的战术', 'copy', { glyph: 'copy' }) : ''}
+              ${!preview && isPersonal && play.id !== 'action-lab' ? button('继续编辑', 'edit', { glyph: 'edit' }) : !isPersonal ? button(versioned ? '用此战术新建' : '复制到我的战术', 'copy', { glyph: 'copy' }) : ''}
               ${!isPersonal ? button('保存当前画面', 'export-current', { glyph: 'download' }) : ''}
+              ${versioned ? button('下载 HTML', 'export-html', { glyph: 'download' }) : ''}
             </div>
             <span data-ui="present-toggle"></span>
           </div>
         </header>
         ${caseMarkup(source)}
-        ${isPersonal && !preview ? `<div class="pl-tabs" role="tablist" aria-label="战术版本">${Object.entries(tabLabels).map(([key, label]) => `<button class="pl-tab" type="button" role="tab" aria-selected="${state.tab === key}" data-command="tab" data-value="${key}">${label}</button>`).join('')}</div>` : ''}
+        ${(isPersonal || versioned) && !preview ? `<div class="pl-tabs" role="tablist" aria-label="战术版本">${Object.entries(tabLabels).map(([key, label]) => `<button class="pl-tab" type="button" role="tab" aria-selected="${state.tab === key}" data-command="tab" data-value="${key}">${label}</button>`).join('')}</div>` : ''}
         <div data-ui="subhead"></div>
         <div data-ui="view" role="tabpanel"></div>
         <dialog class="pl-lightbox" aria-label="关键帧图片预览"></dialog>
@@ -483,6 +388,8 @@
               <div class="pl-stage-options">
                 ${button('显示球', 'ball', { pressed: state.showBall, extra: 'pl-quiet-button' })}
                 ${button('边注', 'notes', { pressed: state.notes, extra: 'pl-quiet-button' })}
+                ${versioned ? button('显示路线', 'routes', { pressed: state.showRoutes, extra: 'pl-quiet-button' }) : ''}
+                ${phases.length || previewActors.length ? button('突出相关球员', 'focus-roles', { pressed: state.focusRoles, extra: 'pl-quiet-button' }) : ''}
               </div>
             </div>
             <div class="pl-board" data-ui="board" aria-label="篮球战术球场"></div>
@@ -490,18 +397,18 @@
           </div>
           <div class="pl-controls">
             <div class="pl-scrub-meta"><label for="pl-time-range">演示进度</label><output for="pl-time-range" data-ui="progress"></output><span class="pl-clock" data-ui="clock" hidden></span></div>
-            <input class="pl-range" id="pl-time-range" data-ui="range" type="range" min="0" max="${timing.duration}" step="0.001" value="${state.t}" ${timing.duration ? '' : 'disabled'}>
+            <input class="pl-range" id="pl-time-range" data-ui="range" type="range" min="${rangeValue(lowerBound())}" max="${rangeValue(upperBound())}" step="0.001" value="${rangeValue(state.t)}" ${upperBound() > lowerBound() ? '' : 'disabled'}>
             <div class="pl-control-row">
               <div class="pl-steppers">
                 ${button(state.mode === 'frames' ? '上一关键帧' : '上一步', 'back-step', { glyph: 'skipBack' })}
                 ${button('播放', 'play', { glyph: 'play', primary: true })}
                 ${button(state.mode === 'frames' ? '下一关键帧' : '下一步', 'next-step', { glyph: 'skipForward' })}
               </div>
-              <div class="pl-extra-controls">${group('倍速', 'speed', [[0.5, '0.5×'], [1, '1×'], [1.5, '1.5×']], state.speed)}</div>
+              <div class="pl-extra-controls">${group('倍速', 'speed', speeds.map(speed => [speed, `${speed}×`]), state.speed)}</div>
             </div>
             <div class="pl-step-options">
               ${group('定位方式', 'mode', [['time', '按时间'], ['frames', '按关键帧']], state.mode)}
-              <label class="pl-select-label" data-ui="step-label"${state.mode === 'frames' ? ' hidden' : ''}>
+              <label class="pl-select-label" data-ui="step-label"${state.mode === 'frames' || versioned ? ' hidden' : ''}>
                 <span class="pl-control-label">步进</span>
                 <select data-ui="step-select" aria-label="精细步长">
                   ${steps.map((step) => `<option value="${step}" ${state.step === step ? 'selected' : ''}>${step} 秒</option>`).join('')}
@@ -522,11 +429,13 @@
             <h3 data-ui="comment-title"></h3><p class="pl-commentary-action" data-ui="comment-action"></p><p data-ui="comment-note"></p>
             <div class="pl-trigger" data-ui="trigger" hidden><h4>触发与对位</h4><p data-ui="comment-trigger"></p></div>
             <div class="pl-trigger" data-ui="teaching-note" hidden><h4>教学补画</h4><p data-ui="comment-teaching"></p></div>
+            ${phases.length ? '<div class="pl-trigger"><h4>如何判断</h4><p data-ui="phase-test"></p></div>' : ''}
           </section>
+          ${phases.length ? phaseMarkup() : ''}
           <section class="pl-rail-frames">
             <div class="pl-rail-head"><h2 class="pl-section-heading">关键帧</h2><span class="pl-frame-indicator">${frames.length} 帧</span></div>
             <ol class="pl-frame-list">
-              ${frames.map((frame, index) => `<li><button type="button" data-command="jump" data-index="${index}"><span class="pl-step-no">${String(index + 1).padStart(2, '0')}</span><span class="pl-frame-name">${esc(frameTitle(frame, index))}</span><span class="pl-frame-t">${displayTime(timing.times[index])} 秒</span></button></li>`).join('')}
+              ${frames.map((frame, index) => `<li><button type="button" data-command="jump" data-index="${index}"><span class="pl-step-no">${String(index + 1).padStart(2, '0')}</span><span class="pl-frame-name">${esc(frameTitle(frame, index))}</span><span class="pl-frame-t">${displayProgress(timing.times[index])} 秒</span></button></li>`).join('')}
             </ol>
           </section>
           ${play.related ? `<section class="pl-related"><p>同一战术家族</p><button type="button" data-command="related">${esc(PL.getPlay(play.related)?.title || '查看相关教学')} ${icon('external')}</button></section>` : ''}
@@ -534,15 +443,30 @@
       </div>`;
     }
 
+    function phaseMarkup() {
+      const controls = button('完整回合', 'whole-play', { pressed: state.phase < 0 })
+        + (comparison ? button(state.compare ? '返回原回合' : '对照绕后（教学变体）', 'compare-phase', { pressed: state.compare }) : '')
+        + (activePhase() ? button('保存本段代表图', 'export-selected-phase', { glyph:'download' }) : '');
+      const rows = phases.map((phase, index) =>
+        `<li><button type="button" data-command="phase" data-index="${index}" aria-pressed="${state.phase === index && !state.compare}">
+          <span class="pl-step-no">${String(index + 1).padStart(2, '0')}</span>
+          <span class="pl-frame-name">${esc(phase.title)}</span>
+          <span class="pl-frame-t">${phase.first === phase.last ? '定格' : `${displayTime(timing.times[phase.last] - timing.times[phase.first])} 秒`}</span>
+        </button></li>`).join('');
+      return `<section class="pl-rail-frames"><div class="pl-rail-head"><h2 class="pl-section-heading">分段讲解</h2></div>
+        <div class="pl-phase-actions">${controls}</div><ol class="pl-frame-list">${rows}</ol></section>`;
+    }
+
     function syncPlayControls() {
       const backStep = viewRoot.querySelector('[data-command="back-step"]');
       const nextStep = viewRoot.querySelector('[data-command="next-step"]');
       const playButton = viewRoot.querySelector('[data-command="play"]');
-      const ended = state.t >= timing.duration - tolerance;
-      backStep.disabled = state.t < tolerance;
+      const ended = state.t >= upperBound() - tolerance;
+      const playable = upperBound() > lowerBound();
+      backStep.disabled = state.t <= lowerBound() + tolerance;
       nextStep.disabled = ended;
-      playButton.disabled = !timing.duration;
-      const label = state.playing ? '暂停' : ended && timing.duration ? '重播' : state.t === 0 ? '播放' : '继续';
+      playButton.disabled = !playable;
+      const label = state.playing ? '暂停' : ended && playable ? '重播' : state.t === lowerBound() ? '播放' : '继续';
       if (playButton.dataset.label !== label) {
         playButton.dataset.label = label;
         playButton.innerHTML = `${icon(state.playing ? 'pause' : label === '重播' ? 'replay' : 'play')}${label}`;
@@ -553,29 +477,34 @@
       if (!refs.board) return;
       const { frame, index, atNode } = timing.at(state.t);
       const clock = shotClockLabel(timing.clockAt(state.t));
-      refs.board.innerHTML = draw(frame, { notes: state.notes });
-      refs.progress.textContent = `${displayTime(state.t)} / ${displayTime(timing.duration)} 秒`;
-      refs.range.value = state.t;
+      const phase = phaseForTime(state.t);
+      const clearClipStart = state.phase >= 0 && state.t <= lowerBound() + 1e-9;
+      refs.board.innerHTML = draw(frame, { notes: state.notes,
+        routes: state.showRoutes && !clearClipStart,
+        focusRoles: state.focusRoles ? (previewActors.length ? previewActors : phase?.roles) : undefined });
+      refs.progress.textContent = `${displayProgress(state.t)} / ${displayProgress(upperBound())} 秒`;
+      refs.range.value = rangeValue(state.t);
       refs.range.setAttribute('aria-valuetext', `已播放 ${displayTime(state.t)} 秒，共 ${displayTime(timing.duration)} 秒`);
       refs.clock.hidden = !clock;
       if (clock) refs.clock.textContent = clock;
       refs['ball-state'].textContent = frame.flying ? '球在飞行' : ballName(frame.ball);
       syncPlayControls();
 
-      const status = `${index}:${atNode}:${state.filter}:${state.notes}`;
+      const status = `${index}:${atNode}:${state.filter}:${state.notes}:${phase?.id ?? phase?.title}`;
       if (statusKey === status) return;
       statusKey = status;
       const details = chooseText(frame, frames[index - 1], state.filter, index, timing);
       refs['frame-number'].textContent = atNode ? `第 ${index + 1} 帧` : '进行中';
       refs['frame-title'].textContent = details.title;
       refs['frame-status'].textContent = atNode ? `第 ${index + 1} 帧` : `第 ${index} → ${index + 1} 帧`;
-      refs['comment-title'].textContent = details.title;
+      refs['comment-title'].textContent = phase ? (state.compare ? comparison.title : phase.title) : details.title;
       refs['comment-action'].textContent = details.action;
       refs['comment-note'].textContent = details.note || (details.action ? '' : '查看两队站位与当前球权。');
       refs.trigger.hidden = !details.trigger;
       refs['comment-trigger'].textContent = details.trigger;
-      refs['teaching-note'].hidden = !details.teaching;
+      refs['teaching-note'].hidden = !details.teaching || details.teaching === phase?.test;
       refs['comment-teaching'].textContent = details.teaching;
+      if (refs['phase-test']) refs['phase-test'].textContent = state.compare ? comparison.test : phase?.test ?? '';
       refs.notes.hidden = !state.notes;
       refs.notes.textContent = [details.action, details.note, details.trigger ? `触发与对位 · ${details.trigger}` : '',
         details.teaching ? `教学补画 · ${details.teaching}` : ''].filter(Boolean).join('。') || '场外边注 · 识别两队队员、站位与持球外环。';
@@ -593,16 +522,21 @@
 
     function seek(time) {
       stop();
-      state.t = Math.max(0, Math.min(timing.duration, time));
+      state.t = boundTime(time);
       refreshPlayer();
     }
 
     function run(timestamp) {
       if (!state.playing) return;
-      if (tickBefore !== null) state.t = Math.min(timing.duration, state.t + (timestamp - tickBefore) / 1000 * state.speed);
+      if (versioned && (document.hidden || !document.hasFocus())) {
+        seek(state.t);
+        rememberPlayback();
+        return;
+      }
+      if (tickBefore !== null) state.t = Math.min(upperBound(), state.t + (timestamp - tickBefore) / 1000 * state.speed);
       tickBefore = timestamp;
-      if (state.t >= timing.duration - tolerance) {
-        state.t = timing.duration;
+      if (state.t >= upperBound() - tolerance) {
+        state.t = upperBound();
         stop();
       } else {
         animation = requestAnimationFrame(run);
@@ -611,16 +545,29 @@
     }
 
     function togglePlay() {
-      if (!timing.duration) return;
+      if (upperBound() <= lowerBound()) return;
       if (state.playing) {
         seek(state.t);
         return;
       }
-      if (state.t >= timing.duration - tolerance) state.t = 0;
+      if (state.t >= upperBound() - tolerance) state.t = lowerBound();
       state.playing = true;
       tickBefore = null;
       animation = requestAnimationFrame(run);
       refreshPlayer();
+    }
+
+    function selectPhase(index, compare = false) {
+      stop();
+      state.phase = index;
+      state.compare = compare;
+      populateFrames();
+      state.t = lowerBound();
+      renderBody();
+      const stage = refs.board.closest('.pl-stage');
+      const bounds = stage.getBoundingClientRect();
+      if (bounds.top < 0 || bounds.top >= innerHeight) stage.scrollIntoView({ block:'start' });
+      if (lowerBound() < upperBound()) togglePlay();
     }
 
     function moveStep(direction) {
@@ -635,12 +582,26 @@
     }
 
     function imagesMarkup() {
+      const representatives = phases.length ? `<section class="pl-phase-gallery">
+        <h3>分段代表图</h3><div class="pl-gallery">${phases.map((phase,index) => {
+          const time = representativeTime(phase);
+          const { frame } = timing.at(time);
+          return `<article class="pl-preview-card">
+            <button type="button" class="pl-image-court" data-command="phase-still" data-index="${index}"
+              aria-label="查看第 ${index+1} 段 ${esc(phase.title)}">${draw(frame,{ focusRoles:phase.roles })}</button>
+            <div class="pl-card-body"><span class="pl-frame-indicator">第 ${index+1} 段 · ${displayProgress(time)} 秒</span>
+              <h3>${esc(phase.title)}</h3><p>${esc(phase.test)}</p>
+              <button type="button" class="pl-button" data-command="export-phase" data-index="${index}">${icon('download')}保存 PNG</button>
+            </div>
+          </article>`;
+        }).join('')}</div>
+      </section>` : '';
       return `<div class="pl-output-head">
         <div><h2>图片版</h2><p>查看关键帧，或保存为纯图 PNG。</p></div>
         <div class="pl-group">${button('查看组图', 'image-group', { glyph: 'grid' })}${button('下载全部帧', 'export-all', { glyph: 'download', primary: true, disabled: state.exporting })}</div>
-      </div>
+      </div>${representatives}
       <div class="pl-gallery">${frames.map((frame, index) => `<article class="pl-preview-card">
-        <button type="button" class="pl-image-court" aria-label="放大第 ${index + 1} 帧" data-command="image-open" data-index="${index}">${draw(frame, { showBall: false })}</button>
+        <button type="button" class="pl-image-court" aria-label="放大第 ${index + 1} 帧" data-command="image-open" data-index="${index}">${draw(frameAt(index), { showBall: false })}</button>
         <div class="pl-card-body">
           <span class="pl-frame-indicator">${frameMeta(index, timing, true)}</span>
           <h3>${esc(frameTitle(frame, index))}</h3>
@@ -658,7 +619,7 @@
       <div class="pl-step-board">${frames.map((frame, index) => {
         const details = chooseText(frame, frames[index - 1], state.filter, index, timing);
         return `<article class="pl-steps-card">
-          <div class="pl-steps-court">${draw(frame, { showBall: false })}</div>
+          <div class="pl-steps-court">${draw(frameAt(index), { showBall: false })}</div>
           <div class="pl-step-text">
             <span class="pl-frame-indicator">${esc(details.meta)}</span>
             <h3>${esc(details.title)}</h3>
@@ -718,7 +679,7 @@
         <div><span class="pl-frame-indicator">${groupMode ? '组图预览 · ' : ''}${frameMeta(index, timing, true)}</span><h2>${esc(frameTitle(frame, index))}</h2></div>
         ${button('关闭', 'image-close', { glyph: 'x' })}
       </div>
-      <div class="pl-lightbox-image">${draw(frame, { showBall: false })}</div>
+      <div class="pl-lightbox-image">${draw(frameAt(index), { showBall: false })}</div>
       <div class="pl-lightbox-foot">
         <div class="pl-group">
           ${button('上一张', 'image-prev', { disabled: index === 0 })}
@@ -745,10 +706,11 @@
 
     async function singleExport(frame, suffix, buttonNode) {
       if (!frame) return;
+      if (!canExport()) return;
       buttonNode.disabled = true;
       try {
         await PL.downloadCourt({ ...frame, actions: actionsOf(frame) },
-          { ...courtOptions(), showBall: false }, `${play.title || '战术'}-${suffix}.png`);
+          { ...courtOptions(), showBall: versioned && state.showBall }, `${play.title || '战术'}-${suffix}.png`);
         PL.toast('已生成纯图 PNG');
       } catch {
         PL.toast('生成图片失败，请重试');
@@ -758,13 +720,14 @@
     }
 
     async function groupExport() {
-      if (state.exporting) return;
+      if (state.exporting || !canExport()) return;
       state.exporting = true;
       const buttons = viewRoot.querySelectorAll('[data-command="export-all"]');
       buttons.forEach((node) => { node.disabled = true; });
       try {
-        const opts = { ...courtOptions(), showBall: false };
-        const entries = await Promise.all(frames.map(async (frame, index) => {
+        const opts = { ...courtOptions(), showBall: versioned && state.showBall };
+        const entries = await Promise.all(frames.map(async (_, index) => {
+          const frame = frameAt(index);
           const png = await PL.courtPng({ ...frame, actions: actionsOf(frame) }, opts);
           return [`frame-${String(index + 1).padStart(2, '0')}.png`, new Uint8Array(await png.arrayBuffer())];
         }));
@@ -775,6 +738,34 @@
       } finally {
         state.exporting = false;
         viewRoot.querySelectorAll('[data-command="export-all"]').forEach((node) => { node.disabled = false; });
+      }
+    }
+
+    function exportPlay() {
+      return { ...play, ...currentScenario(), id: play.id, title: play.title, frames,
+        ...(state.compare && { comparison: undefined }), scenarios: undefined };
+    }
+
+    function canExport() {
+      if (!versioned) return true;
+      const option = { stage: 'export' };
+      const checked = PL.validateAnimation?.(play, option);
+      const projected = checked?.passed && PL.validateAnimation?.(exportPlay(), option);
+      if (projected?.passed) return true;
+      PL.toast('请先处理本战术的待修或待确认问题。');
+      return false;
+    }
+
+    async function portableExport(buttonNode) {
+      if (!canExport()) return;
+      buttonNode.disabled = true;
+      try {
+        const html = await PL.compilePortable({ play: exportPlay(), source: isPersonal ? 'personal' : 'teaching' });
+        PL.downloadPortable(html, play.title);
+      } catch {
+        PL.toast('未能下载战术回放，请重试。');
+      } finally {
+        buttonNode.disabled = false;
       }
     }
 
@@ -828,10 +819,21 @@
       const { command, value, index } = node.dataset;
       switch (command) {
         case 'edit': PL.go('editor', { id: play.id }, { trigger: node }); break;
-        case 'copy': PL.copyLesson(play, state.scenario, { trigger: node }); break;
+        case 'copy': PL.copyLesson(play, state.compare ? comparison.id : state.scenario, { trigger: node }); break;
         case 'related': PL.go('player', { id: play.related, restart: '1' }, { trigger: node }); break;
         case 'present': togglePresentation(); break;
         case 'play': togglePlay(); break;
+        case 'whole-play': selectPhase(-1); break;
+        case 'phase': selectPhase(Number(index)); break;
+        case 'phase-still': {
+          const phaseIndex = Number(index);
+          const phase = phases[phaseIndex];
+          state.tab = 'play';
+          selectPhase(phaseIndex);
+          seek(representativeTime(phase));
+          break;
+        }
+        case 'compare-phase': selectPhase(comparison.phase, !state.compare); break;
         case 'back-step': moveStep(-1); break;
         case 'next-step': moveStep(1); break;
         case 'mode':
@@ -840,6 +842,11 @@
           viewRoot.querySelector(`[data-command="mode"][data-value="${value}"]`)?.focus({ preventScroll: true });
           break;
         case 'speed':
+          if (state.playing && versioned && tickBefore !== null) {
+            const now = performance.now();
+            state.t = boundTime(state.t + (now - tickBefore) / 1000 * state.speed);
+            tickBefore = now;
+          }
           state.speed = Number(value);
           viewRoot.querySelectorAll('[data-command="speed"]').forEach((option) => option.setAttribute('aria-pressed', String(option.dataset.value === value)));
           break;
@@ -853,6 +860,16 @@
           node.setAttribute('aria-pressed', String(state.notes));
           refreshPlayer();
           break;
+        case 'routes':
+          state.showRoutes = !state.showRoutes;
+          node.setAttribute('aria-pressed', String(state.showRoutes));
+          refreshPlayer();
+          break;
+        case 'focus-roles':
+          state.focusRoles = !state.focusRoles;
+          node.setAttribute('aria-pressed', String(state.focusRoles));
+          refreshPlayer();
+          break;
         case 'filter':
           state.filter = value;
           viewRoot.querySelectorAll('[data-command="filter"]').forEach((option) => option.setAttribute('aria-pressed', String(option.dataset.value === value)));
@@ -862,6 +879,8 @@
           if (state.scenario === value) break;
           stop();
           state.scenario = value;
+          state.phase = -1;
+          state.compare = false;
           state.t = 0;
           populateFrames();
           renderBody();
@@ -874,6 +893,14 @@
           renderBody();
           break;
         case 'jump':
+          if (versioned && (timing.times[Number(index)] < lowerBound() || timing.times[Number(index)] > upperBound())) {
+            state.phase = -1;
+            if (state.compare) {
+              state.compare = false;
+              populateFrames();
+            }
+            renderBody();
+          }
           if (state.tab !== 'play') {
             state.tab = 'play';
             renderBody();
@@ -890,8 +917,19 @@
           seek(state.t);
           singleExport(timing.at(state.t).frame, `${displayTime(state.t)}s`, node);
           break;
-        case 'export-one': singleExport(frames[Number(index)], String(Number(index) + 1).padStart(2, '0'), node); break;
+        case 'export-one': singleExport(frameAt(Number(index)), String(Number(index) + 1).padStart(2, '0'), node); break;
+        case 'export-selected-phase':
+        case 'export-phase': {
+          const phaseIndex = command === 'export-selected-phase' ? state.phase : Number(index);
+          const phase = phases[phaseIndex];
+          if (!phase) break;
+          const time = representativeTime(phase);
+          const { frame } = timing.at(time);
+          singleExport(frame, `段${String(phaseIndex+1).padStart(2,'0')}-${displayProgress(time)}s`, node);
+          break;
+        }
         case 'export-all': groupExport(); break;
+        case 'export-html': void portableExport(node); break;
         case 'copy-text': plainCopy(textForClipboard()).then(() => PL.toast('已复制战术文字'), () => PL.toast('复制失败，请手动选择文字')); break;
       }
     }
@@ -921,6 +959,13 @@
       }
     }
 
+    function pauseForBackground(event) {
+      if ((event.type === 'blur' || document.hidden) && state.playing) {
+        seek(state.t);
+        rememberPlayback();
+      }
+    }
+
     renderPage();
     const lightbox = viewRoot.querySelector('dialog');
     lightbox.addEventListener('close', imageClosed);
@@ -929,6 +974,10 @@
     root.addEventListener('change', change);
     document.addEventListener('keydown', keydown);
     document.addEventListener('fullscreenchange', fullscreenChanged);
+    if (versioned) {
+      document.addEventListener('visibilitychange', pauseForBackground);
+      window.addEventListener('blur', pauseForBackground);
+    }
     window.addEventListener('pagehide', rememberPlayback);
 
     function dispose() {
@@ -943,6 +992,10 @@
       root.removeEventListener('change', change);
       document.removeEventListener('keydown', keydown);
       document.removeEventListener('fullscreenchange', fullscreenChanged);
+      if (versioned) {
+        document.removeEventListener('visibilitychange', pauseForBackground);
+        window.removeEventListener('blur', pauseForBackground);
+      }
       window.removeEventListener('pagehide', rememberPlayback);
       void exitNativePresentation();
     }

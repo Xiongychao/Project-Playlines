@@ -49,6 +49,11 @@ async function onPlayer(page, title = '验收挡拆') {
   await cardOpen(page, title).click();
   await ui(page, 'board').waitFor();
 }
+const currentTeaching = page => page.evaluate(()=>PL.teachingCatalog?.dataVersion === 'half-court-v1');
+async function openLesson(page,id) {
+  await page.locator(`[data-case-id="${id}"] .card-open`).click();
+  await ui(page,'board').waitFor();
+}
 
 async function visible(locator) {
   await locator.waitFor({ state: 'visible' });
@@ -205,13 +210,16 @@ test('A04', '复制、重命名和删除确认', async ({ page }) => {
 }, personal);
 test('A05', '中英文搜索与三种进攻示范', async ({ page }) => {
   await teaching(page);
+  const halfCourt = await currentTeaching(page);
   for (const term of ['挡拆', 'Pick and Roll']) {
     await field(page, 'q').fill(term);
-    await visible(cardOpen(page, '挡拆顺下'));
+    await visible(halfCourt ? page.locator('[data-case-id="hc-v1-ar-01"] .card-open') : cardOpen(page, '挡拆顺下'));
   }
   await page.locator('[data-clear]').click();
-  for (const title of ['挡拆顺下', '挡拆外弹', '传球后空切']) {
-    await onPlayer(page, title);
+  const samples = halfCourt ? ['hc-v1-ar-01','hc-v1-ct-11','hc-v1-nba-spurs-horns-backdoor'] : ['挡拆顺下', '挡拆外弹', '传球后空切'];
+  for (const title of samples) {
+    if (halfCourt) await openLesson(page,title);
+    else await onPlayer(page,title);
     await assertRoster(playerBoard(page));
     await seek(page, 2.4);
     assert.notEqual(await routeInk(playerBoard(page)), '');
@@ -220,28 +228,38 @@ test('A05', '中英文搜索与三种进攻示范', async ({ page }) => {
 });
 test('A06', '进攻、防守、基础示范和 NBA 来源', async ({ page }) => {
   await teaching(page);
+  const halfCourt = await currentTeaching(page);
   await field(page, 'source').selectOption('基础示范');
   await listCount(page, 3);
   await count(cardOpen(page, '挡拆防守'), 0);
   await attr(page, 'data-tab', 'defense').click();
-  await listCount(page, 2);
-  await visible(cardOpen(page, '挡拆防守'));
+  await listCount(page, halfCourt ? 0 : 2);
+  if (!halfCourt) await visible(cardOpen(page, '挡拆防守'));
   await field(page, 'source').selectOption('NBA 案例');
   const sources = page.locator('.tactic-card .source-label');
   assert.ok(await sources.count() > 0, 'NBA source contains at least one published defensive example');
   assert.ok((await sources.allTextContents()).every((label) => label.includes('NBA')));
+  if (halfCourt) assert.deepEqual(await page.locator('[data-case-id]').evaluateAll(items=>items.map(item=>item.dataset.caseId)),
+    ['hc-v1-nba-raptors-box-and-one','hc-v1-nba-lakers-scram-switch']);
   await count(cardOpen(page, '挡拆防守'), 0);
 });
 test('A07', '复制防守教学的当前情景并补编进攻', async ({ page }) => {
   await teaching(page, 'defense');
-  await onPlayer(page, '挡拆防守');
-  const alternate = command(page, 'scenario').filter({ hasText: '绕后' });
+  const halfCourt = await currentTeaching(page);
+  const open = halfCourt ? ()=>openLesson(page,'hc-v1-wnba-hedge-low-help') : ()=>onPlayer(page,'挡拆防守');
+  await open();
+  const alternate = halfCourt ? command(page,'compare-phase') : command(page, 'scenario').filter({ hasText: '绕后' });
   await alternate.click();
-  const original = await coordinates(playerBoard(page));
+  const original = halfCourt ? await page.evaluate(()=>PL.getPlay('hc-v1-wnba-hedge-low-help').comparison)
+    : await coordinates(playerBoard(page));
   await command(page, 'copy').click();
   await visible(editorBoard(page));
   await assertRoster(editorBoard(page));
-  assert.deepEqual(await coordinates(editorBoard(page)), original);
+  if (halfCourt) {
+    const copied = await latestDraft(page);
+    assert.equal(copied.sourceBranch,original.id);
+    assert.deepEqual(copied.frames.find(frame=>frame.id===original.frameId).actions,original.frame.actions);
+  } else assert.deepEqual(await coordinates(editorBoard(page)), original);
   await ed(page, 'add').click();
   await ed(page, 'tool:pass').click();
   await field(page, 'action-player').selectOption('o1');
@@ -249,8 +267,9 @@ test('A07', '复制防守教学的当前情景并补编进攻', async ({ page })
   await ed(page, 'confirm-action').click();
   await content(page.locator('.ed-inspector'), /进攻 1 号传球/);
   await teaching(page, 'defense');
-  await onPlayer(page, '挡拆防守');
-  await count(command(page, 'filter'), 0);
+  await open();
+  if (halfCourt) await count(command(page,'compare-phase'),1);
+  else await count(command(page, 'filter'), 0);
 });
 
 test('A08', '播放、暂停和继续', async ({ page }) => {
@@ -543,7 +562,7 @@ async function openActionLab(page) {
   await page.getByRole('link', { name: /打开动作练习/ }).click();
   await visible(playerBoard(page));
 }
-const frameCount = (page) => page.locator('.pl-frame-list button').count();
+const frameCount = (page) => page.locator('.pl-frame-list [data-command="jump"]').count();
 const lastFrame = async (page) => jump(page, (await frameCount(page)) - 1);
 const latestDraft = (page, id) => page.evaluate((id) => {
   const records = JSON.parse(localStorage.getItem('playlines-v1') || '[]');
@@ -603,6 +622,31 @@ test('A18', '弯路线插值、交叉线路及重画替换', async ({ page }) =>
 }, personal);
 test('A19', '挡拆防守同开场、同短墙和不同线路', async ({ page }) => {
   await teaching(page, 'defense');
+  if (await currentTeaching(page)) {
+    await openLesson(page,'hc-v1-wnba-hedge-low-help');
+    const board = playerBoard(page);
+    const originalOpening = await coordinates(board);
+    const read = async variant => {
+      await jump(page,3);
+      await assertRoster(board);
+      return {
+        screen:await board.locator('[data-review-screen]').getAttribute('transform'),
+        route:await actionOn(board,variant,'d1').innerHTML(),
+        defender:(await coordinates(board)).d1
+      };
+    };
+    const over=await read('over');
+    await command(page,'compare-phase').click();
+    const under=await read('under');
+    assert.equal(over.screen,under.screen);
+    assert.notEqual(over.route,under.route);
+    assert.notDeepEqual(over.defender,under.defender);
+    await command(page,'compare-phase').click();
+    await command(page,'whole-play').click();
+    await jump(page,0);
+    assert.deepEqual(await coordinates(board),originalOpening);
+    return;
+  }
   await onPlayer(page, '挡拆防守');
   const board = playerBoard(page);
   const open = await coordinates(board);
@@ -735,8 +779,19 @@ test('A25', '插入、复制、调序、删除、撤销和重做', async ({ page
   await ed(page, 'redo').click();
   await count(frames(), 6);
 }, personal);
+async function startHistoricalEditor(page) {
+  await visit(page,'#personal');
+  const id=await page.evaluate(()=>{
+    const id=PL.newId();
+    PL.saveDraft({id,title:'',side:'personal',court:'half',direction:'right',category:'',tags:[],timeMode:'auto',
+      frames:[{id:'historical-opening',title:'开场阵型',players:PL.opening(),ball:null,actions:[]}]});
+    return id;
+  });
+  await visit(page,`#editor?id=${id}`);
+  await visible(editorBoard(page));
+}
 async function startScreen(page, first = 'o4') {
-  await startEditor(page);
+  await startHistoricalEditor(page);
   await setBall(page, 'o1');
   await ed(page, 'add').click();
   await ed(page, 'tool:move').click();
@@ -809,10 +864,13 @@ async function timingEditor(page, mode, frames = 4) {
   await ed(page, `time-mode:${mode}`).click();
 }
 const timeInput = (page, index) => field(page, `time:${index}`);
-test('A30', '四帧留空默认 1 秒并可播放保存', async ({ page }) => {
-  await playableDraft(page, 4);
+test('A30', '四帧留空的新版默认 8 秒，历史稿保留 1 秒过渡', async ({ page }) => {
+  await startEditor(page);
+  await setBall(page,'o1');
+  for (let i=0;i<3;i++) await ed(page,'add').click();
+  await action(page,'pass','pass','o1',{target:'o4'});
   await ed(page, 'preview').click();
-  await atTime(page, 0, 3);
+  await atTime(page, 0, 8);
   await command(page, 'play').click();
   await eventually(async () => assert.ok(Number(await ui(page, 'range').inputValue()) > 0.1));
   await command(page, 'play').click();
@@ -821,6 +879,12 @@ test('A30', '四帧留空默认 1 秒并可播放保存', async ({ page }) => {
   await command(page, 'back').last().click();
   await save(page, '四帧自动节奏');
   await visible(cardOpen(page, '四帧自动节奏'));
+  await startHistoricalEditor(page);
+  await setBall(page,'o1');
+  for (let i=0;i<3;i++) await ed(page,'add').click();
+  await setBall(page,'o4');
+  await ed(page,'preview').click();
+  await atTime(page,0,3);
 });
 test('A31', '混合过渡时间、默认值和修改后总时长', async ({ page }) => {
   await timingEditor(page, 'duration');
@@ -850,7 +914,7 @@ test('A32', '24、23、空、10 与 16.5 秒间隔', async ({ page }) => {
   await jump(page, 2);
   await atTime(page, 7.5, 14);
   await content(ui(page, 'clock'), /16\.5 秒/);
-  await ui(page, 'step-select').selectOption('0.1');
+  if (await ui(page,'step-select').isVisible()) await ui(page,'step-select').selectOption('0.1');
   await command(page, 'next-step').click();
   await atTime(page, 7.6, 14);
   await content(ui(page, 'clock'), /16\.4 秒/);
@@ -880,9 +944,10 @@ test('A34', '单个进攻钟读数或全空均保留精细步进', async ({ page
     await jump(page, 1);
     assert.equal(await ui(page, 'clock').isVisible(), recorded);
     if (recorded) await content(ui(page, 'clock'), /10\.0 秒/);
-    await ui(page, 'step-select').selectOption('0.2');
+    const legacy = await ui(page,'step-select').isVisible();
+    if (legacy) await ui(page,'step-select').selectOption('0.2');
     await command(page, 'back-step').click();
-    await atTime(page, 0.8, 1);
+    await atTime(page, legacy ? 0.8 : 0.9, 1);
     if (recorded) {
       await command(page, 'back').last().click();
       await timeInput(page, 1).fill('');
@@ -894,19 +959,22 @@ test('A35', '从当前帧或开场预览并返回续编', async ({ page }) => {
   await playableDraft(page, 3);
   await field(page, 'note').fill('预览后恢复的备注');
   await ed(page, 'preview-current').click();
-  await atTime(page, 2, 2);
+  await atTime(page, 8, 8);
   await content(ui(page, 'comment-note'), /预览后恢复/);
   await command(page, 'back').last().click();
   assert.equal(await field(page, 'note').inputValue(), '预览后恢复的备注');
   await ed(page, 'add').click();
   await ed(page, 'preview').click();
-  await atTime(page, 0, 3);
+  await atTime(page, 0, 8);
   await command(page, 'back').last().click();
   await count(page.locator('.ed-frame-select'), 4);
   await content(page.locator('.ed-frame-index'), /第 4 帧/);
 });
 test('A36', '名称必填，保存后名称和标签可搜索', async ({ page }) => {
-  await playableDraft(page);
+  await startEditor(page);
+  await setBall(page,'o1');
+  await ed(page,'add').click();
+  await action(page,'pass','pass','o1',{target:'o4'});
   await ed(page, 'save').click();
   await page.getByRole('button', { name: '保存战术', exact: true }).click();
   await content(page.getByRole('dialog'), /请输入战术名称/);
@@ -1066,12 +1134,16 @@ test('A42', '断网继续教学、编辑、预览、保存和重开', async ({ c
   await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller), undefined, { timeout: 10000 });
   await context.setOffline(true);
   await teaching(page);
-  await onPlayer(page, '挡拆顺下');
+  if (await currentTeaching(page)) await openLesson(page,'hc-v1-ar-01');
+  else await onPlayer(page, '挡拆顺下');
   await jump(page, 2);
   await assertRoster(playerBoard(page));
-  await playableDraft(page);
+  await startEditor(page);
+  await setBall(page,'o1');
+  await ed(page,'add').click();
+  await action(page,'pass','pass','o1',{target:'o4'});
   await ed(page, 'preview').click();
-  await atTime(page, 0, 1);
+  await atTime(page, 0, 8);
   await command(page, 'back').last().click();
   await save(page, '断网保存练习');
   const reopened = await context.newPage();
@@ -1320,15 +1392,19 @@ async function checkAllFrames(page) {
 }
 test('A47', '四类战术的每帧及分支都保持五对五号码', async ({ page }) => {
   await teaching(page);
-  await onPlayer(page, '挡拆顺下');
+  const halfCourt = await currentTeaching(page);
+  if (halfCourt) await openLesson(page,'hc-v1-ar-01');
+  else await onPlayer(page, '挡拆顺下');
   await checkAllFrames(page);
   await teaching(page, 'defense');
-  await onPlayer(page, '挡拆防守');
+  if (halfCourt) await openLesson(page,'hc-v1-wnba-hedge-low-help');
+  else await onPlayer(page, '挡拆防守');
   await checkAllFrames(page);
-  await command(page, 'scenario', 'under').click();
+  await (halfCourt ? command(page,'compare-phase') : command(page, 'scenario', 'under')).click();
   await checkAllFrames(page);
   await command(page, 'back').click();
-  await onPlayer(page, '2–3 联防随球移动');
+  if (halfCourt) await openLesson(page,'hc-v1-cba-two-three-zone');
+  else await onPlayer(page, '2–3 联防随球移动');
   await checkAllFrames(page);
   await visit(page, '#personal');
   await onPlayer(page);
@@ -1341,7 +1417,9 @@ test('A47', '四类战术的每帧及分支都保持五对五号码', async ({ p
 const lengthBetween = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 test('A48', '五对位、持球侧防守与真实掩护位置', async ({ page }) => {
   await teaching(page);
-  await onPlayer(page, '挡拆顺下');
+  const halfCourt = await currentTeaching(page);
+  if (halfCourt) await openLesson(page,'hc-v1-ar-01');
+  else await onPlayer(page, '挡拆顺下');
   const board = playerBoard(page);
   const openingPositions = await coordinates(board);
   const svgWidth = await board.evaluate((svg) => svg.viewBox.baseVal.width);
@@ -1350,17 +1428,45 @@ test('A48', '五对位、持球侧防守与真实掩护位置', async ({ page })
     assert.ok(lengthBetween(openingPositions[`d${player}`], openingPositions[`o${player}`]) < svgWidth * 0.17);
   }
   await jump(page, 1);
-  await count(actionOn(board, 'screen', 'o4'), 1);
-  const screenAt = (await actionOn(board, 'screen', 'o4').getAttribute('data-anchor')).split(',').map(Number);
+  const screen = halfCourt ? board.locator('[data-review-screen][data-screen-by="o4"]') : actionOn(board,'screen','o4');
+  await count(screen,1);
+  const screenAt = halfCourt ? await screen.evaluate(node=>{
+    const transform=node.transform.baseVal.getItem(0).matrix;
+    return [transform.e,transform.f];
+  }) : (await screen.getAttribute('data-anchor')).split(',').map(Number);
   const screenPositions = await coordinates(board);
   assert.ok(lengthBetween(screenAt, screenPositions.d1) < svgWidth * 0.12);
   assert.ok(lengthBetween(screenPositions.d4, screenPositions.o4) < svgWidth * 0.17);
-  await jump(page, 2);
+  await jump(page, halfCourt ? 3 : 2);
   await count(actionOn(board, 'dribble', 'o1'), 1);
   assert.ok(lengthBetween((await coordinates(board)).o1, openingPositions.o1) > svgWidth * 0.1);
 }, { manual: '教练核对其余球员的接应、盯防和协防任务，以及短墙角度是否确实构成有意义的追防障碍。' });
 test('A49', '教学视角过滤线路、讲解和导出', async ({ page }) => {
   await teaching(page);
+  if (await currentTeaching(page)) {
+    await openLesson(page,'hc-v1-ar-01');
+    const board=playerBoard(page);
+    await jump(page,1);
+    const position=await coordinates(board), ball=await ui(page,'ball-state').innerText();
+    await count(board.locator('[data-review-screen]'),1);
+    await command(page,'routes').click();
+    await count(board.locator('[data-review-screen]'),1);
+    await count(board.locator('[data-action-team]'),0);
+    assert.deepEqual(await coordinates(board),position);
+    assert.equal(await ui(page,'ball-state').innerText(),ball);
+    await command(page,'routes').click();
+    await jump(page,3);
+    assert.deepEqual(await actionTeams(board),['defense','offense']);
+    assertPng(await downloadBytes(page,command(page,'export-current'),'.png'));
+    await command(page,'related').click();
+    await heading(page,'挡拆外弹 · 红 2 拉到三分线外接球');
+    await teaching(page,'defense');
+    await openLesson(page,'hc-v1-wnba-hedge-low-help');
+    await command(page,'compare-phase').click();
+    await content(page.locator('[data-ui="phase-test"]'),/靠篮.*一侧/);
+    await assertRoster(playerBoard(page));
+    return;
+  }
   await onPlayer(page, '挡拆顺下');
   const board = playerBoard(page);
   for (let index = 1; index < await frameCount(page); index++) {
@@ -1378,21 +1484,48 @@ test('A49', '教学视角过滤线路、讲解和导出', async ({ page }) => {
 });
 test('A50', '2–3 联防开场与侧翼轮转', async ({ page }) => {
   await teaching(page, 'defense');
-  await onPlayer(page, '2–3 联防随球移动');
+  const halfCourt = await currentTeaching(page);
+  if (halfCourt) await openLesson(page,'hc-v1-cba-two-three-zone');
+  else await onPlayer(page, '2–3 联防随球移动');
   const board = playerBoard(page);
   const start = await coordinates(board);
   assert.ok(Math.max(start.d1[0], start.d2[0]) < Math.min(start.d3[0], start.d4[0], start.d5[0]));
-  await jump(page, 1);
+  await jump(page, halfCourt ? 3 : 1);
   const shifted = await coordinates(board);
   assert.ok(lengthBetween(shifted.d2, shifted.o2) < lengthBetween(start.d2, start.o2));
   assert.ok(shifted.d4[0] > shifted.d1[0], 'd4 continues to protect the basket side');
   await count(actionOn(board, 'defend'), 5);
   await content(ui(page, 'ball-state'), /进攻 2 号持球/);
-  await content(ui(page, 'comment-note'), /补高位.*护筐.*往篮下收/);
+  await content(ui(page, 'comment-note'), halfCourt ? /强侧|侧翼/ : /补高位.*护筐.*往篮下收/);
 });
 test('A51', '个人例共享起始十人，挤过顺下与绕后出手', async ({ page }) => {
   await visit(page);
   await page.locator('[data-copy-example]').click();
+  if (await currentTeaching(page)) {
+    await heading(page,'示例 · 挡拆顺下');
+    const board=playerBoard(page);
+    await assertRoster(board);
+    const copied=await page.evaluate(()=>{
+      const id=new URLSearchParams(location.hash.split('?')[1]).get('id');
+      const play=PL.getPlay(id);
+      return {source:play.caseRef.sourceKey,frames:play.frames.length,owners:play.frames.map(frame=>frame.ball)};
+    });
+    assert.deepEqual(copied,{source:'AR-01',frames:7,owners:['o1','o1','o1','o1','o1','o4',null]});
+    await jump(page,3);
+    assert.deepEqual(await actionTeams(board),['defense','offense']);
+    for (const side of ['offense','defense','all']) {
+      const previous=await coordinates(board), ball=await ui(page,'ball-state').innerText();
+      await command(page,'filter',side).click();
+      assert.deepEqual(await coordinates(board),previous);
+      assert.equal(await ui(page,'ball-state').innerText(),ball);
+    }
+    await jump(page,5);
+    await content(ui(page,'ball-state'),/进攻 4 号持球/);
+    await lastFrame(page);
+    await count(actionOn(board,'shot','o4'),1);
+    await assertRoster(board);
+    return;
+  }
   await heading(page, '示例 · 本队挡拆应对');
   await visible(playerBoard(page));
   const board = playerBoard(page);

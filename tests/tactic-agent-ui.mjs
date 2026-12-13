@@ -23,7 +23,7 @@ if (['TA-T20','TA-T24','TA-T25','TA-T27'].some(caseId=>selectedCases.has(caseId)
 }
 const selected = caseId => mode !== 'live' || !selectedCases.size || selectedCases.has(caseId);
 const rows = [];
-const storage = 'playlines-tactic-agent-v1';
+const storage = 'playlines-tactic-agent-session:';
 let browserVersion;
 const observations = new WeakMap();
 const f1 = '排一个半场高位挡拆，5 号给 1 号掩护。1 号往右突破，自己别投，传给顺下的 5 号上篮。';
@@ -32,7 +32,10 @@ const f3 = '全场向左篮打反击，1 号从后场长传给沿边路前插的
 const f4 = '到这帧为止别动，之后 5 号继续往里走，1 号改传底角 3 号投三分。';
 const part = (page, name) => page.locator(`[data-agent="${name}"]`);
 const action = (page, name) => page.locator(`[data-agent-action="${name}"]`);
-const saved = (page) => page.evaluate(key => JSON.parse(localStorage.getItem(key)), storage);
+const saved = (page) => page.evaluate(prefix => {
+  const session = document.querySelector('[data-agent-session]')?.dataset.agentSession;
+  return JSON.parse(localStorage.getItem(session ? prefix + session : 'playlines-tactic-agent-v1'));
+}, storage);
 const navHash = (page, hash) => page.waitForURL(url => url.hash.startsWith(hash));
 
 function evidenceVersion(version) {
@@ -202,6 +205,14 @@ async function reset(page) {
   if (await modal.isVisible()) await hit(modal.getByRole('button',{ name:'开始新会话' }));
 }
 
+async function restoreSession(page, id) {
+  const current = await page.locator('.agent-page').getAttribute('data-agent-session');
+  if (!current || current === id) return;
+  await hit(action(page,'history'));
+  await hit(page.locator(`[data-agent-history="${id}"]`));
+  await eventually(async ()=>assert.equal((await saved(page))?.sessionId,id));
+}
+
 async function verifyPlayback(page) {
   const at = () => part(page,'range').inputValue().then(Number);
   const before = await at();
@@ -215,12 +226,16 @@ async function verifyPlayback(page) {
   return { before,paused };
 }
 
-async function saveVersion(page, version) {
+async function stageVersion(page, version) {
   await hit(action(page,'edit'));
   await navHash(page,'#editor');
   const id = new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('id');
   const draft = await page.evaluate(key => PL.getDraft(key),id);
   assert.deepEqual(draft.frames,version.play.frames);
+  return id;
+}
+
+async function finalizeVersion(page, version, id) {
   await hit(page.locator('[data-ed="save"]'));
   await hit(page.getByRole('button',{ name:'保存战术',exact:true }));
   await navHash(page,'#personal');
@@ -231,6 +246,29 @@ async function saveVersion(page, version) {
   assert.equal(await page.locator('[data-ui="board"] svg [data-player]').count(),10);
   return { id,versionId:version.id,frameCount:persisted.frames.length,
     holders:persisted.frames.map(frame=>frame.ball),outcome:verifyRoles(persisted,version.play.frames.find(frame=>frame.actions.some(action=>action.kind==='pass')).ball) };
+}
+
+async function saveVersion(page, version) {
+  return finalizeVersion(page,version,await stageVersion(page,version));
+}
+
+async function saveBothVersions(page, previous, current) {
+  if (await action(page,'history').count() === 0) {
+    const first = await saveVersion(page,previous);
+    await page.goto(new URL('#agent',origin).href);
+    await hit(action(page,'version').filter({hasText:'当前版本'}));
+    return { old:first,next:await saveVersion(page,current) };
+  }
+  await hit(action(page,'version').and(page.locator(`[data-value="${previous.id}"]`)));
+  const id = await stageVersion(page,previous);
+  await hit(page.getByRole('button',{name:'返回战术 Agent',exact:true}));
+  await navHash(page,'#agent');
+  await hit(action(page,'version').and(page.locator(`[data-value="${current.id}"]`)));
+  const next = await saveVersion(page,current);
+  await hit(page.getByRole('link',{name:'首页',exact:true}));
+  await hit(page.locator(`.card-open[href="#editor?id=${id}"]`));
+  await navHash(page,'#editor');
+  return {old:await finalizeVersion(page,previous,id),next};
 }
 
 function fixture(receiver = 'o5', { court = 'half', direction = 'right' } = {}) {
@@ -393,15 +431,6 @@ async function controlled(page, context) {
       assert.ok(controls.widths.every(([width,height])=>width>=44 && height>=44));
       return { ...comparison, playback:await verifyPlayback(page), controls };
     });
-    await record(page,'TA-T24','controlled-edit','save-both','实际经过画板保存，新旧版本可以在个人库分别打开',async () => {
-      const old = await saveVersion(page,current);
-      await page.goto(new URL('#agent',origin).href);
-      await hit(action(page,'version').filter({ hasText:'当前版本' }));
-      const next = await saveVersion(page,revised.current);
-      assert.notEqual(old.id,next.id);
-      await page.goto(new URL('#agent',origin).href);
-      return { old,next };
-    });
     await record(page,'TA-T28','controlled-late','ignored', '取消后真实晚回包不能覆盖后来的新结果',async () => {
       await send(page,'受控迟到：等待中取消这条指令');
       await eventually(async () => assert.ok(pending.size));
@@ -489,7 +518,7 @@ async function controlled(page, context) {
         const write = Storage.prototype.setItem;
         window.restoreAgentWrites = () => { Storage.prototype.setItem = write; };
         Storage.prototype.setItem = function(name,value) {
-          if (name === key) throw new DOMException('fixture quota','QuotaExceededError');
+          if (name.startsWith(key)) throw new DOMException('fixture quota','QuotaExceededError');
           return write.call(this,name,value);
         };
       },storage);
@@ -501,6 +530,15 @@ async function controlled(page, context) {
         assert.equal(await part(page,'board').locator('svg [data-player]').count(),10);
         return { durableVersion:before,displayedVersion:await part(page,'replay').getAttribute('data-version-id'),warning:await part(page,'storage').innerText() };
       } finally { await page.evaluate(()=>window.restoreAgentWrites()); }
+    });
+    await record(page,'TA-T24','controlled-edit','save-both','实际经过画板保存，预先打开的两版草稿可分别保存',async () => {
+      const base = (await saved(page)).current;
+      await chooseAnchor(page,base);
+      await send(page,f4);
+      const {previous,current} = await outcome(page,'ready',{previousId:base.id});
+      const result = await saveBothVersions(page,previous,current);
+      assert.notEqual(result.old.id,result.next.id);
+      return result;
     });
     await record(page,'TA-T36','controlled-offline-and-failed-online','distinct-source','离线示例标识明确，在线 Agent 失败不展示为在线结果',async shot => {
       await page.goto(new URL('#generate',origin).href);
@@ -538,10 +576,13 @@ async function desktop(page, context) {
     const draft = '浏览器历史验收：保留这句未提交的指令';
     await part(page,'input').fill(draft);
     const sessionId = (await saved(page)).sessionId;
-    await hit(page.getByRole('link',{ name:'AI 生成',exact:true }));
+    if (await action(page,'history').count()) {
+      await hit(page.getByRole('link',{name:'首页',exact:true}));
+      await hit(page.getByRole('link',{name:'单次 AI 生成',exact:true}));
+    } else await hit(page.getByRole('link',{ name:'AI 生成',exact:true }));
     await navHash(page,'#generate');
     assert.ok(await page.getByRole('button',{ name:'查看离线示例' }).isVisible());
-    await page.evaluate(() => history.back());
+    await page.evaluate(steps => history.go(steps), await page.getByRole('link',{name:'AI 生成',exact:true}).count() ? -1 : -2);
     await navHash(page,'#agent');
     assert.equal(await part(page,'input').inputValue(),draft);
     assert.equal((await saved(page)).sessionId,sessionId);
@@ -579,6 +620,7 @@ async function desktop(page, context) {
       const copy = await context.newPage();
       try {
         await copy.goto(new URL('#agent',origin).href);
+        await restoreSession(copy,before.sessionId);
         const after = await saved(copy);
         assert.deepEqual(after.current,before.current);
         assert.deepEqual(after.previous,before.previous);
@@ -590,12 +632,9 @@ async function desktop(page, context) {
       });
       await record(page,'TA-T24','F4','save-both','两版可以分别保存到个人库，并保留原帧、接球人、终结者和球权',async () => {
         const { current,previous } = await saved(page);
-        const old = await saveVersion(page,previous);
-        await page.goto(new URL('#agent',origin).href);
-        await hit(action(page,'version').filter({ hasText:'当前版本' }));
-        const next = await saveVersion(page,current);
-        assert.notEqual(old.id,next.id);
-        return { old,next };
+        const result = await saveBothVersions(page,previous,current);
+        assert.notEqual(result.old.id,result.next.id);
+        return result;
       });
     }
   } else blocked('TA-T20','F4','prefix-and-comparison','新旧锚点一致','F1 尚无可继续的正式回放');
@@ -603,7 +642,8 @@ async function desktop(page, context) {
   for (const decision of ['从头重排一版','保留前缀，只改后段']) {
     await record(page,'TA-T22',decision.startsWith('从头') ? 'restart' : 'keep','locked-scope', '锁定开场冲突先问，按教练选择决定是否改场型',async () => {
       await page.goto(new URL('#agent',origin).href);
-      if (!scopeSource) {
+      if (!scopeSource || (await action(page,'history').count() &&
+        await action(page,'version').and(page.locator(`[data-value="${scopeSource.id}"]`)).count() === 0)) {
         await reset(page);
         await send(page,f1);
         scopeSource = (await outcome(page,'ready')).current;

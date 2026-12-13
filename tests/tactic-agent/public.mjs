@@ -45,7 +45,7 @@ try {
   assert.equal(catalog.counts.plays,23);
   assert.equal(catalog.counts.frames,259);
   await prod.screenshot({ path:join(output,'public-home.png'), fullPage:true });
-  await prod.getByRole('link',{ name:'AI 生成',exact:true }).click();
+  await prod.getByRole('link',{ name:/^(单次 )?AI 生成$/ }).click();
   await prod.getByRole('link',{ name:'战术 Agent',exact:true }).click();
   await prod.getByRole('heading',{ name:'教练战术 Agent',exact:true }).waitFor();
   await prod.screenshot({ path:join(output,'public-agent.png'), fullPage:true });

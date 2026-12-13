@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 
-export async function launchBrowser() {
+export async function launchBrowser({ headless = true, ignoreDefaultArgs } = {}) {
   let playwright;
   try {
     playwright = require('playwright');
@@ -23,7 +23,7 @@ export async function launchBrowser() {
   const chromePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
   const executablePath = process.env.PLAYWRIGHT_CHROMIUM
     || (!existsSync(playwright.chromium.executablePath()) && existsSync(chromePath) ? chromePath : undefined);
-  return playwright.chromium.launch({ executablePath, headless: true });
+  return playwright.chromium.launch({ executablePath, headless, ignoreDefaultArgs });
 }
 
 export async function eventually(assertion, timeout = 2500) {

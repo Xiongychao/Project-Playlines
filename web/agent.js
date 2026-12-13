@@ -2,7 +2,8 @@
   'use strict';
 
   const PL = window.PL;
-  const storageKey = 'playlines-tactic-agent-v1';
+  const legacyStorageKey = 'playlines-tactic-agent-v1';
+  const sessionPrefix = 'playlines-tactic-agent-session:';
   const inputLimit = 1400;
   const esc = value => PL.escape(value ?? '');
   const seconds = value => Number(value).toFixed(1);
@@ -12,21 +13,91 @@
   const toolNames = { record_intent:'整理教练要求', ask_coach:'向教练提问', search_openings:'检索教学开场', read_revision:'读取版本和锚点', check_tactic:'检查战术' };
   const stageNames = { request:'请求', intent:'理解要求', question:'澄清', clarify:'澄清', opening:'查找开场', revision:'读取版本', source:'读取版本', draft:'编排', check:'校验', model:'模型', deadline:'超时', quota:'用量', configuration:'模型配置', session:'会话' };
   const toolStatus = { passed:'通过', failed:'失败', rejected:'已拒绝' };
-  let memory;
+  const memory = new Map();
+  const sessionKey = id => sessionPrefix + id;
 
   function fresh() {
     return { sessionId:requestId(), stateRevision:0, stateToken:null, messages:[], input:'', question:null, requirements:null,
       current:null, previous:null, versions:[], trace:null, draftIds:{}, view:{ versionId:null, frameId:null, t:0 }, pending:null,
-      canceledRequestId:null, notice:null };
+      canceledRequestId:null, notice:null, updatedAt:0 };
   }
 
   function read(json) {
     try {
       const value = JSON.parse(json);
-      if (value?.sessionId && Number.isInteger(value.stateRevision) && value.view && Array.isArray(value.messages)) return value;
+      if (value?.closed === true) return value;
+      if (value?.sessionId && Number.isInteger(value.stateRevision) && value.view && Array.isArray(value.messages)) {
+        return { ...value, draftIds:value.draftIds || {}, input:typeof value.input === 'string' ? value.input : '' };
+      }
     } catch {}
     return null;
   }
+
+  const hasContent = state => Boolean(state?.messages?.length || state?.question || state?.current || state?.input?.trim());
+  const hasFormal = state => PL.hasFormalAgentSession?.(state.sessionId) ||
+    Object.values(state.draftIds || {}).some(id => Boolean(PL.getPlay(id)));
+
+  function closeSession(id) {
+    const closed = { closed:true };
+    memory.set(id, closed);
+    try { localStorage.setItem(sessionKey(id), JSON.stringify(closed)); }
+    catch { try { localStorage.removeItem(sessionKey(id)); } catch {} }
+  }
+
+  function readSession(id) {
+    if (!id) return null;
+    const fallback = memory.get(id);
+    let stored;
+    try { stored = read(localStorage.getItem(sessionKey(id))); } catch {}
+    if (stored?.closed || fallback?.closed) return null;
+    const state = fallback && (!stored || fallback.stateRevision >= stored.stateRevision) ? fallback : stored;
+    return state?.sessionId === id ? state : null;
+  }
+
+  function loadSession(id) {
+    const state = readSession(id);
+    if (state && hasFormal(state)) { closeSession(id); return null; }
+    return state;
+  }
+
+  function migrateLegacy() {
+    let old;
+    try {
+      old = read(localStorage.getItem(legacyStorageKey));
+      if (!old?.sessionId) return;
+      if (hasContent(old) && localStorage.getItem(sessionKey(old.sessionId)) === null) {
+        if (hasFormal(old)) closeSession(old.sessionId);
+        else localStorage.setItem(sessionKey(old.sessionId), JSON.stringify(old));
+      }
+      localStorage.removeItem(legacyStorageKey);
+    } catch {
+      if (hasContent(old) && !memory.has(old.sessionId)) memory.set(old.sessionId, old);
+    }
+  }
+
+  function sessionIds() {
+    const ids = new Set(memory.keys());
+    try {
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith(sessionPrefix)) ids.add(key.slice(sessionPrefix.length));
+      }
+    } catch {}
+    return ids;
+  }
+
+  function historySessions() {
+    return Array.from(sessionIds(), loadSession).filter(hasContent)
+      .sort((a,b)=>(b.updatedAt || 0)-(a.updatedAt || 0));
+  }
+
+  PL.completeAgentSession = (playId, agentSessionId) => {
+    if (agentSessionId) { closeSession(agentSessionId); return; }
+    migrateLegacy();
+    for (const id of sessionIds()) {
+      const state = readSession(id);
+      if (state && Object.values(state.draftIds).includes(playId)) closeSession(id);
+    }
+  };
 
   const playerName = id => /^[od][1-5]$/.test(id || '') ? `${id[0] === 'o' ? '进攻' : '防守'} ${id[1]} 号` : '';
   const courtName = play => [play.court === 'full' ? '全场' : play.court === 'half' ? '半场' : '',
@@ -62,11 +133,11 @@
     return Boolean(data?.id && data.play?.frames?.length);
   }
 
-  PL.renderTacticAgent = host => {
-    let state;
+  PL.renderTacticAgent = (host, {snapshot} = {}) => {
+    migrateLegacy();
+    let state = loadSession(snapshot?.sessionId) || fresh();
+    let resumed = Boolean(snapshot?.resumed && state.sessionId === snapshot?.sessionId);
     let writable = true;
-    try { state = memory || read(localStorage.getItem(storageKey)); } catch { writable = false; }
-    state ||= memory || fresh();
     let active = null;
     let animation = 0;
     let lastTick;
@@ -75,13 +146,17 @@
     let disposed = false;
     let documentLeaving = false;
     let basisOpen = false;
+    let historyDialog;
 
     host.innerHTML = `<article class="agent-page" aria-label="教练战术 Agent">
       <header class="agent-head"><div><h1>教练战术 Agent</h1><p>用文字编排五对五战术，选定关键帧后可以继续修改。</p></div>
-        <button type="button" class="btn ghost" data-agent-action="reset">新会话</button></header>
+        <div class="agent-head-actions">
+          <button type="button" class="btn" data-agent-action="history" aria-haspopup="dialog">${PL.icon('clock',16)}历史会话</button>
+          <button type="button" class="btn" data-agent-action="reset">${PL.icon('plus',16)}新会话</button>
+        </div></header>
       <div class="agent-workbench">
         <section class="agent-panel panel" aria-labelledby="agent-conversation">
-          <div class="agent-panel-head"><h2 id="agent-conversation">和 Agent 对话</h2></div>
+          <div class="agent-panel-head"><h2 id="agent-conversation" data-agent="conversation-title">新会话</h2></div>
           <ol class="agent-thread" data-agent="messages" aria-label="对话记录"></ol>
           <div data-agent="question"></div>
           <form class="agent-composer">
@@ -94,7 +169,7 @@
           <div class="agent-status" data-agent="status" role="status" aria-live="polite"></div>
           <p class="agent-storage" data-agent="storage" role="status" hidden>浏览器未能保存当前会话。结果仍可在本页查看，刷新可能丢失。</p>
         </section>
-        <section class="agent-panel panel" aria-labelledby="agent-results">
+        <section class="agent-panel panel" data-agent="result-panel" aria-labelledby="agent-results" hidden>
           <div class="agent-panel-head"><h2 id="agent-results">战术回放</h2></div>
           <div data-agent="replay"></div>
           <details class="agent-basis" data-agent="basis" hidden><summary>生成依据</summary><div data-agent="basis-detail"></div></details>
@@ -104,6 +179,7 @@
     const part = name => host.querySelector(`[data-agent="${name}"]`);
     const form = host.querySelector('.agent-composer');
     const input = part('input');
+    const workspace = host.querySelector('.agent-page');
     const stopControl = host.querySelector('[data-agent-action="stop"]');
     const versions = () => [state.current, state.previous, ...(state.versions || [])].filter((version, index, all) =>
       isVersion(version) && all.findIndex(item => item?.id === version.id) === index);
@@ -111,11 +187,21 @@
     const selectedFrame = () => selectedVersion()?.play.frames.find(frame => frame.id === state.view.frameId);
 
     function persist() {
-      memory = state;
+      if (!hasContent(state)) return;
       try {
-        localStorage.setItem(storageKey, JSON.stringify(state));
+        const key = sessionKey(state.sessionId);
+        const stored = read(localStorage.getItem(key));
+        if (stored?.closed || memory.get(state.sessionId)?.closed) return;
+        if (hasFormal(state)) { closeSession(state.sessionId); return; }
+        if (stored?.stateRevision > state.stateRevision) return;
+        state.updatedAt = Date.now();
+        localStorage.setItem(key, JSON.stringify(state));
+        memory.delete(state.sessionId);
         writable = true;
-      } catch { writable = false; }
+      } catch {
+        if (!memory.get(state.sessionId)?.closed) memory.set(state.sessionId, state);
+        writable = false;
+      }
       part('storage').hidden = writable;
     }
 
@@ -131,9 +217,11 @@
       const issues = Array.isArray(notice?.issues) ? notice.issues : [];
       const value = field => field == null ? '缺少' : typeof field === 'object' ? JSON.stringify(field) : field;
       element.innerHTML = notice ? `<p>${esc(notice.message)}</p>${issues.length ? `<ul>${issues.slice(0,6).map(issue =>
-        `<li>${esc([issue.rule, issue.frameId, `预期 ${value(issue.expected)}`, `实际 ${value(issue.actual)}`].filter(Boolean).join(' · '))}</li>`).join('')}</ul>` : ''}${notice.retry ? '<div class="agent-row"><button class="btn" type="button" data-agent-action="retry">重试</button></div>' : ''}` : '';
+        `<li>${esc([issue.rule, issue.message, issue.frameId, issue.actors?.map(playerName).join('、'),
+          Number.isFinite(issue.timeMs) ? seconds(issue.timeMs/1000)+' 秒' : '', `预期 ${value(issue.expected)}`, `实际 ${value(issue.actual)}`].filter(Boolean).join(' · '))}</li>`).join('')}</ul>` : ''}${notice.retry ? '<div class="agent-row"><button class="btn" type="button" data-agent-action="retry">重试</button></div>' : ''}` : '';
       stopControl.hidden = !active || active.action === 'cancel_question';
       part('send').disabled = Boolean(active);
+      part('send').textContent = active ? '处理中…' : '发送';
       form.setAttribute('aria-busy', String(Boolean(active)));
     }
 
@@ -144,6 +232,9 @@
     }
 
     function renderConversation() {
+      workspace.dataset.agentSession = state.sessionId;
+      part('conversation-title').textContent = resumed ? '继续会话' :
+        state.messages.length || state.question || state.current ? '当前会话' : '新会话';
       const thread = part('messages');
       thread.innerHTML = state.messages.map(message => `<li class="agent-message${message.role === 'user' ? ' is-coach' : ''}"><b>${message.role === 'user' ? '教练' : 'Agent'}</b><p>${esc(message.text)}</p></li>`).join('');
       thread.scrollTop = thread.scrollHeight;
@@ -191,7 +282,7 @@
       const version = selectedVersion();
       if (!version || !timeline) return;
       const { frame, index } = timeline.at(state.view.t);
-      part('board').innerHTML = PL.court(frame, { court:version.play.court, direction:version.play.direction, showBall:true });
+      part('board').innerHTML = PL.court(frame, { ...version.play, showBall:true });
       part('range').value = state.view.t;
       part('time').textContent = `${seconds(state.view.t)} / ${seconds(timeline.duration)} 秒`;
       part('frame-title').textContent = frame.title || `第 ${index + 1} 帧`;
@@ -225,7 +316,7 @@
 
     function animate(now) {
       if (!playing) return;
-      if (lastTick != null) seek(state.view.t + (now - lastTick) / 1000, true);
+      if (lastTick != null) seek(state.view.t + (now - lastTick) / 1000 * (state.view.speed || 1), true);
       lastTick = now;
       if (state.view.t < timeline.duration) animation = requestAnimationFrame(animate);
       else { pause(); paint(); persist(); }
@@ -248,8 +339,11 @@
     function renderReplay() {
       const panel = part('replay');
       const version = selectedVersion();
+      part('result-panel').hidden = !version;
+      workspace.classList.toggle('has-result',Boolean(version));
       if (!version) {
-        panel.innerHTML = '<div class="agent-empty">通过校验的版本会显示在这里。</div>';
+        panel.replaceChildren();
+        delete panel.dataset.versionId;
         timeline = null;
         renderBasis();
         return;
@@ -271,6 +365,8 @@
           <div class="agent-row"><button type="button" class="btn" data-agent="previous-step" data-agent-action="step-back">后退 0.1 秒</button>
             <button type="button" class="btn primary" data-agent="play" data-agent-action="play">播放</button>
             <button type="button" class="btn" data-agent="next-step" data-agent-action="step-forward">前进 0.1 秒</button></div>
+          ${play.animationVersion ? `<label>速度 <select data-agent="speed">${[.2,.5,1,1.2,1.5,2].map(value =>
+            `<option value="${value}" ${(state.view.speed || 1)===value?'selected':''}>${value}×</option>`).join('')}</select></label>` : ''}
           <div class="agent-row agent-frame-buttons" data-agent="frames" role="group" aria-label="关键帧">${play.frames.map((frame, index) =>
         `<button type="button" class="btn" data-agent-action="frame" data-value="${esc(frame.id)}">${index + 1} · ${esc(frame.title || '关键帧')}</button>`).join('')}</div>
           <div class="agent-commentary"><h3 data-agent="frame-title"></h3><p data-agent="possession"></p><p data-agent="note"></p></div>
@@ -279,6 +375,11 @@
         <button type="button" class="btn" data-agent-action="revise">从这帧续编</button>
         <button type="button" class="btn primary" data-agent-action="edit" data-agent-edit>在画板中编辑</button></div>`;
       panel.dataset.versionId = version.id;
+      part('speed')?.addEventListener('change',({currentTarget})=>{
+        state.view.speed=Number(currentTarget.value);
+        lastTick=undefined;
+        persist();
+      });
       paint();
       renderBasis();
     }
@@ -310,7 +411,7 @@
       try {
         if (!id || !PL.getDraft(id)) {
           id = PL.newId();
-          PL.saveDraft({ ...PL.clone(version.play), id, side:'personal' });
+          PL.saveDraft({ ...PL.clone(version.play), id, side:'personal' },{ agentSessionId:state.sessionId });
           state.draftIds[version.id] = id;
           persist();
         }
@@ -415,21 +516,52 @@
       persist();
     }
 
-    function newSession() {
-      const reset = () => {
+    function switchSession(next, fromHistory, focus = true, keep = true) {
+      if (keep) {
         cancelActive();
-        pause();
-        state = fresh();
-        basisOpen = false;
-        renderConversation();
-        renderReplay();
         persist();
-        input.focus();
-      };
-      if (!state.messages.length && !state.current && !state.question && !active && !state.input.trim()) return reset();
-      const dialog = PL.modal({ title:'开始新会话', body:'<p>重置当前对话、问题和对照版本。已保存到个人库的战术会保留。</p>',
-        actions:'<button class="btn" type="button" data-close-dialog autofocus>取消</button><button class="btn primary" type="button" data-agent-reset>开始新会话</button>' });
-      dialog.querySelector('[data-agent-reset]').addEventListener('click', () => { dialog.close(); reset(); });
+      } else {
+        active?.controller.abort();
+        active = null;
+      }
+      pause();
+      state = next;
+      resumed = fromHistory;
+      basisOpen = false;
+      writable = !memory.has(state.sessionId);
+      part('storage').hidden = writable;
+      recoverInterrupted();
+      renderConversation();
+      renderReplay();
+      if (focus) input.focus();
+    }
+
+    function showHistory(trigger) {
+      const entries = historySessions().filter(item=>item.sessionId !== state.sessionId);
+      const date = new Intl.DateTimeFormat('zh-CN',{ month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit' });
+      const title = item => (item.messages.find(message=>message.role === 'user')?.text || item.input ||
+        item.current?.play.title || item.question?.text || '战术会话').trim();
+      const badge = item => item.question ? '待答复' :
+        item.current ? '待保存战术' : item.messages.length ? '对话进行中' : '未发送草稿';
+      const list = entries.length ? `<ul class="agent-history-list">${entries.map(item => `<li>
+        <button class="agent-history-item" type="button" data-agent-history="${esc(item.sessionId)}">
+          <strong>${esc(title(item))}</strong>
+          <span>${esc(badge(item))}${item.updatedAt ? ' · ' + esc(date.format(item.updatedAt)) : ''}</span>
+        </button></li>`).join('')}</ul>` : '<p>暂无可继续的会话。</p>';
+      const dialog = PL.modal({ title:'历史会话', body:list, trigger, className:'agent-history-dialog' });
+      historyDialog = dialog;
+      dialog.addEventListener('click', event => {
+        const row = event.target.closest('[data-agent-history]');
+        if (!row) return;
+        dialog.addEventListener('close',()=>{
+          if (disposed) return;
+          const selected = loadSession(row.dataset.agentHistory);
+          if (!selected) { PL.toast('此会话已结束。已保存的战术可在「我的战术」查看。'); return; }
+          if (selected.sessionId === state.sessionId) input.focus();
+          else switchSession(selected,true);
+        },{ once:true });
+        dialog.close();
+      });
     }
 
     function answerQuestion(choice) {
@@ -448,7 +580,8 @@
       if (!control) return;
       const value = control.dataset.value;
       switch (control.dataset.agentAction) {
-        case 'reset': newSession(); break;
+        case 'reset': switchSession(fresh(),false); break;
+        case 'history': showHistory(control); break;
         case 'answer': answerQuestion(state.question?.choices[value]); break;
         case 'cancel-question': void send('', 'cancel_question'); break;
         case 'stop': cancelActive(); break;
@@ -469,16 +602,23 @@
     }
 
     function storageChanged(event) {
-      if (event.key !== storageKey) return;
+      if (!event.key?.startsWith(sessionPrefix)) return;
       const next = read(event.newValue);
-      if (!next || next.sessionId === state.sessionId && next.stateRevision <= state.stateRevision) return;
-      active?.controller.abort();
-      active = null;
-      pause();
-      state = next;
-      memory = state;
-      renderConversation();
-      renderReplay();
+      if (next?.closed && historyDialog?.open) {
+        const id = event.key.slice(sessionPrefix.length);
+        historyDialog.querySelector(`[data-agent-history="${CSS.escape(id)}"]`)?.closest('li')?.remove();
+        if (!historyDialog.querySelector('[data-agent-history]')) {
+          historyDialog.querySelector('.dialog-body').innerHTML = '<p>暂无可继续的会话。</p>';
+        }
+      }
+      if (event.key !== sessionKey(state.sessionId)) return;
+      if (next?.closed || (!next && hasFormal(state))) {
+        memory.set(state.sessionId,{ closed:true });
+        switchSession(fresh(),false,false,false);
+      } else if (next?.sessionId === state.sessionId && next.stateRevision > state.stateRevision) {
+        memory.delete(next.sessionId);
+        switchSession(next,resumed,false,false);
+      }
     }
 
     function recoverInterrupted() {
@@ -490,6 +630,9 @@
     }
 
     function markDocumentLeaving() { documentLeaving = true; }
+    function pauseHidden() {
+      if (playing && (document.hidden || !document.hasFocus())) { pause(); paint(); persist(); }
+    }
 
     function resumePage(event) {
       if (!event.persisted) return;
@@ -510,10 +653,12 @@
     window.addEventListener('pagehide', persist);
     window.addEventListener('pageshow', resumePage);
     window.addEventListener('storage', storageChanged);
+    document.addEventListener('visibilitychange',pauseHidden);
+    window.addEventListener('blur',pauseHidden);
     part('storage').hidden = writable;
     renderConversation();
     renderReplay();
-    PL.pageLifecycle({ dispose() {
+    PL.pageLifecycle({ snapshot:()=>({sessionId:state.sessionId,resumed}), dispose() {
       disposed = true;
       cancelActive();
       pause();
@@ -522,6 +667,8 @@
       window.removeEventListener('pagehide',persist);
       window.removeEventListener('pageshow',resumePage);
       window.removeEventListener('storage',storageChanged);
+      document.removeEventListener('visibilitychange',pauseHidden);
+      window.removeEventListener('blur',pauseHidden);
     } });
   };
 })();

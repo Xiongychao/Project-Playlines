@@ -103,9 +103,16 @@ export async function runCacheUpgrade({ browser, origin, baseline, output }) {
       const home = page.locator('[data-nav-home]:visible');
       await page.locator('nav [href="#teaching"]').click();
       await waitHash(page,'#teaching');
-      await page.locator('.card-open[href="#player?id=roll"]').click();
+      const activeRoll = await page.evaluate(()=>PL.currentLesson?.('roll')?.id ?? 'roll');
+      await page.locator(`.card-open[href="#player?id=${activeRoll}"]`).click();
+      await waitHash(page,`#player?id=${activeRoll}`);
       await page.locator('[data-nav-back]').click();
       await waitHash(page,'#teaching');
+      if (activeRoll !== 'roll') {
+        await page.goto(new URL('#player?id=roll',proxy.url).href);
+        await page.locator('[data-ui="board"] svg').waitFor();
+        assert.equal(await page.evaluate(()=>PL.getPlay('roll').animationVersion),undefined);
+      }
       await home.click();
       await page.locator('.card-open[href="#player?id=qa-pnr"]').click();
       assert.equal(await page.locator('[data-ui="comment-note"]').innerText(),'正式开场说明');
@@ -116,7 +123,7 @@ export async function runCacheUpgrade({ browser, origin, baseline, output }) {
       await page.locator('[data-nav-back]').click();
       await waitHash(page,'#editor?id=qa-pnr');
       await collect(2,page,{oldBuild:old.id,newBuild:candidate.id,cacheKeys:keys,assetHashes:cached,
-        offlineRoutes:['#personal','#teaching','#player?id=roll','#player?id=qa-pnr','#editor?id=qa-pnr','草稿预览','#editor?id=qa-pnr']});
+        offlineRoutes:['#personal','#teaching',...new Set([`#player?id=${activeRoll}`,'#player?id=roll']),'#player?id=qa-pnr','#editor?id=qa-pnr','草稿预览','#editor?id=qa-pnr']});
       await home.click();
       await page.getByRole('link',{name:'AI 生成'}).click();
       assert.equal(await page.frameLocator('iframe').locator('#title').innerText(),oldTitle);

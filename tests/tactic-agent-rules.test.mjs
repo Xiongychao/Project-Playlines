@@ -4,6 +4,7 @@ import test, { after } from 'node:test';
 import { createContext, runInContext } from 'node:vm';
 import { loadCompetition } from '../lib/competition.mjs';
 import { checkTactic, readRevision, searchOpenings } from '../lib/tactic-agent-rules.mjs';
+import { browserTimelineSource } from '../scripts/timeline-source.mjs';
 
 const roster = ['o1', 'o2', 'o3', 'o4', 'o5', 'd1', 'd2', 'd3', 'd4', 'd5'];
 const starting = [[27,49], [54,19], [84,86], [71,20], [43,43], [34,52], [60,25], [79,78], [72,31], [54,47]];
@@ -510,6 +511,7 @@ test('labeled layups must release near the selected rim and explicit finish cons
 
 test('F1–F4 canonical frames carry consistent possession, both baskets and an editable comparison anchor', async context => {
   const scope = createContext({ window: {} });
+  runInContext(await browserTimelineSource(), scope);
   for (const source of ['court.js', 'player.js']) {
     runInContext(readFileSync(new URL(`../web/${source}`, import.meta.url), 'utf8'), scope);
   }

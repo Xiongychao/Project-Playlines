@@ -383,7 +383,9 @@ test('a pass to the rolling receiver permits same-frame roll, but a separate exp
   const ordered = [screen, drive, pass, roll, shot];
   const proposal = versioned('o5');
   const first = proposal.frames[0];
-  const moved = { ...first.positions, o1: { x: 52, y: 61 } };
+  // Move the fixture's bodies away from the two intended routes, keeping the tested ball/action order.
+  first.positions = { ...first.positions, d1:{ x:50,y:56 },o5:{ x:53,y:62 } };
+  const moved = { ...first.positions, o1: { x: 51, y: 67 } };
   const atRim = { ...moved, o5: { x: 87, y: 50 } };
   const frame = (id, t, ball, positions, actions) => ({
     id, t, title: '战术动作', note: '按教练约定演示。', ball, positions, actions
@@ -494,7 +496,7 @@ test('a suffix change expressed through ordering replaces prior receiver and fin
       ({ input: history, tools }) => {
         assert.equal(JSON.parse(history.at(-1).output).code, 'UNAUTHORIZED_DRAFT_FIELDS');
         const schema = tools.find(({ name }) => name === 'check_tactic').parameters;
-        assert.deepEqual(Object.keys(schema.properties), ['mode', 'frames']);
+        assert.deepEqual(Object.keys(schema.properties), ['mode', 'frames', 'coverage','subactions']);
         assert.deepEqual(schema.properties.mode.enum, ['replace_suffix']);
         return call('check_tactic', { mode: 'replace_suffix', frames: replacement });
       }

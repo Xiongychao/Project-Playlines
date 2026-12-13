@@ -7,6 +7,7 @@ import { assertCourt, courtLength, courtMeasure, measurePng, meters, near, resul
 import { courtFixture, fixtureIds, saveCourtFixtures, viewports } from './court-fixtures.mjs';
 import { httpHost, legacyCheckout, localApp, project, switchableOrigin } from './court-host.mjs';
 import { launchBrowser } from './playwright.mjs';
+import { browserTimelineSource } from '../scripts/timeline-source.mjs';
 
 const board = page => page.locator('[data-ui="board"] svg.pl-court');
 const control = (page, name, value) => page.locator(`[data-command="${name}"]${value == null ? '' : `[data-value="${value}"]`}`);
@@ -20,6 +21,7 @@ const data = value => JSON.parse(JSON.stringify(value));
 async function engine(directory, mode) {
   const folder = mode === 'acceptance' ? 'test-results/competition-acceptance' : 'dist';
   const context = createContext({ window:{ PL:{} } });
+  runInContext(await browserTimelineSource(), context);
   for (const script of ['court.js','match.js','player.js']) {
     runInContext(await readFile(join(directory,folder,script),'utf8'),context);
   }

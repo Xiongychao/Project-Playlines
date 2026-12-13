@@ -5,7 +5,8 @@ if (competitionMode === 'acceptance') throw new Error('全量实战验收数据�
 const revision = await build();
 const assetText = await Promise.all(builtFiles.map(async (file) => [file, await readFile(new URL(file, output), 'utf8')]));
 const agentCatalog = JSON.parse(await readFile(new URL(agentCatalogFile, output), 'utf8'));
-const moduleFiles = ['generation.mjs', 'generation-http.mjs', ...agentModuleNames];
+const moduleFiles = ['timeline-core.mjs', 'animation-rules.mjs', 'screen-drill.mjs',
+  'animation-template-compiler.mjs','generation-template.mjs','generation.mjs','generation-http.mjs', ...agentModuleNames];
 const workerModules = await Promise.all(moduleFiles.map(async (file, index) => {
   const original = await readFile(new URL(`../lib/${file}`, import.meta.url), 'utf8');
   const names = [];
@@ -34,7 +35,7 @@ export default {
     const path = new URL(request.url).pathname;
     if (path === '/api/generate') {
       return generationHttp(request, {
-        environment,
+        environment, templates:agentCatalog.templates,
         address: request.headers.get('cf-connecting-ip') || 'anonymous'
       });
     }

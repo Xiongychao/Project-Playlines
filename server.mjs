@@ -16,7 +16,7 @@ const port = Number(process.env.PORT || 4317);
 createServer(async (request, response) => {
   try {
     const url = new URL(request.url, 'http://localhost');
-    if (url.pathname === '/api/generate') return await generate(request, response);
+    if (url.pathname === '/api/generate') return await generate(request, response,{templates:agentCatalog.templates});
     if (url.pathname === '/api/tactic-agent') return await tacticAgent(request, response, { catalog: agentCatalog });
     const filename = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
     if (!['GET', 'HEAD'].includes(request.method) || !known.has(filename)) {

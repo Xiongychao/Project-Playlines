@@ -109,6 +109,16 @@
   white-space: nowrap;
 }
 .pl-stage-options { display: flex; gap: 8px; flex: none; }
+.pl-phase-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px 8px; }
+.pl-phase-gallery { margin-bottom: 22px; }
+[data-animation-version] .pl-stage-head { flex-wrap: wrap; }
+[data-animation-version] .pl-stage-options { flex-wrap: wrap; max-width: 100%; }
+[data-animation-version] .pl-frame-list button[aria-pressed="true"] { background: var(--pl-soft); border-color: var(--pl-line); }
+@media (pointer: coarse) {
+  [data-animation-version] .pl-stage-options button,
+  [data-animation-version] .pl-segments button,
+  [data-animation-version] .pl-frame-list button { min-height: 44px; }
+}
 .pl-quiet-button { min-height: 31px; padding: 4px 7px; border-color: transparent; }
 .pl-quiet-button[aria-pressed=true] { background: var(--pl-active); border-color: var(--pl-line); }
 .pl-board {
@@ -162,6 +172,8 @@
 .pl-marker { display: inline-grid; place-items: center; width: 13px; height: 13px; border: 1px solid #161c23; }
 .pl-marker.off { background: var(--offense, #b84427); border-color: #b84427; border-radius: 50%; }
 .pl-marker.def { background: var(--defense, #216963); border-color: #216963; border-radius: 3px; }
+[data-animation-version] .pl-marker.off { background: #a9282f; border-color: #a9282f; }
+[data-animation-version] .pl-marker.def { background: #235992; border-color: #235992; }
 .pl-ball-state { margin-left: auto; color: var(--pl-muted); }
 .pl-section-heading { margin: 0; font-size: 14px; font-weight: 730; }
 .pl-commentary { padding: 14px 13px; }

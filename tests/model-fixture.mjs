@@ -3,6 +3,8 @@ import { createServer } from 'node:http';
 export function plan() {
   const opening = Object.fromEntries(['o1','o2','o3','o4','o5','d1','d2','d3','d4','d5']
     .map((id, index) => [id, { x: 20 + index * 6.4, y: index % 2 ? 28 : 61 }]));
+  // Keep the defensive fixture clear of the existing back-cut waypoint throughout its flight.
+  opening.d2 = { x:54, y:17 };
   return {
     title: '底线反切训练', description: '留出弱侧底线，再把球送到 2 号的切入点。',
     category: '半场进攻', tags: ['反切'], court: 'half', direction: 'right',

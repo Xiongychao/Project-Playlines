@@ -37,7 +37,8 @@ async function serve(mode, port) {
   const origin = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ['server.mjs'], {
     cwd: new URL('..', import.meta.url),
-    env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), PLAYLINES_COMPETITION_MODE: mode },
+    env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), PLAYLINES_COMPETITION_MODE: mode,
+      PLAYLINES_TEACHING_VERSION:'legacy' },
     stdio: ['ignore', 'ignore', 'pipe'],
   });
   let diagnostics = '';

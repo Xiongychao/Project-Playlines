@@ -23,6 +23,10 @@
     tokenInk: '#202e28', tokenStroke: '#283f36', offenseRoute: '#f6b88e', defenseRoute: '#9ddbc9',
     shot: '#f3cace', pass: '#f6dabc', collect: '#acdaca', routeHalo: '#263e37'
   };
+  const diagramColors = {
+    ...colors, offense: '#a9282f', defense: '#235992',
+    offenseRoute: '#9d242d', defenseRoute: '#214d86',
+  };
 
   const html = value => String(value ?? '').replace(/[&<>"']/g, character => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -261,7 +265,8 @@
     const candidate = (options.candidates ?? frame.candidates ?? []).includes(id);
     const tether = !edge && distance(at, drawn) > 2.5
       ? `<path d="M${point(at)}L${point(drawn)}" stroke="${fill}" stroke-width="2" opacity=".8" />` : '';
-    return `${tether}<g transform="translate(${point(drawn)})" data-player="${id}" data-anchor="${meterPoint(at)}"${held ? ' data-court-holder=""' : ''}>
+    const faded = options.focusRoles?.length && !options.focusRoles.includes(id);
+    return `${tether}<g transform="translate(${point(drawn)})${options.tokenScale ? ` scale(${options.tokenScale})` : ''}" data-player="${id}" data-anchor="${meterPoint(at)}"${held ? ' data-court-holder=""' : ''}${faded ? ' opacity=".38"' : ''}>
       ${held ? outline(id, radius + 6, 'none', '#8e5821', 7)
         + outline(id, radius + 6, 'none', palette.gold, 4.5) : ''}
       ${selected ? outline(id, radius + (held ? 13 : 8), 'none', '#fff7e8', 4.7)
@@ -498,7 +503,8 @@
       });
     }
     const command = `M${shaft.map(point).join('L')}`;
-    const dash = kind === 'pass' || kind === 'interception' ? '8 9' : kind === 'rebound' ? '13 5 3 5' : '';
+    const dash = action.lineStyle === 'solid' ? '' : action.lineStyle === 'dashed' || kind === 'pass' || kind === 'interception'
+      ? '8 9' : kind === 'rebound' ? '13 5 3 5' : '';
     const style = `fill="none" stroke-linejoin="round" stroke-linecap="round" ${dash ? `stroke-dasharray="${dash}"` : ''}`;
     const thickness = kind === 'pass' ? 3.6 : 4.4;
     return `<path d="${command}" stroke="${palette.routeHalo}" stroke-width="${thickness + 2.4}" ${style} />
@@ -557,10 +563,35 @@
     return '';
   }
 
+  function diagramScreens(frame, options) {
+    if (!Array.isArray(options.screens)) return '';
+    const time = options.diagramTime ?? frame.diagramTime ?? frame.t ?? 0;
+    return options.screens.filter(screen => {
+      const visible = !screen.hidden || options.showHiddenScreens;
+      const active = options.showAllScreens || (time + 1e-9 >= screen.from && time <= screen.to + 1e-9);
+      return visible && active && isPoint(screen.center) && isPoint(screen.tangent);
+    }).map(screen => {
+      const { id, by, beneficiary, against, center: [x, y], tangent: [tx, ty] } = screen;
+      const angle = Math.atan2(ty, tx) * 180 / Math.PI;
+      const length = Number.isFinite(screen.length) ? screen.length : .86;
+      const thickness = Number.isFinite(screen.thickness) ? screen.thickness : .18;
+      const selected = options.selectedScreen === id && id != null;
+      const marker = selected ? ' stroke="#225886" stroke-width=".045"' : '';
+      const hidden = screen.hidden ? ' opacity=".33"' : '';
+      return `<rect data-review-screen="" data-screen-id="${html(id)}" data-screen-by="${html(by)}"
+        data-screen-against="${html(against)}" data-screen-beneficiary="${html(beneficiary)}"
+        data-screen-center="${x},${y}" data-screen-tangent="${tx},${ty}"
+        transform="translate(${x} ${y}) rotate(${angle})" x="${-length / 2}" y="${-thickness / 2}"
+        width="${length}" height="${thickness}" rx=".02" fill="#3e2a25"${marker}${hidden}
+        ${options.editScreens ? '' : 'pointer-events="none"'} />`;
+    }).join('');
+  }
+
   PL.court = (frame = {}, options = {}, pixelsPerMeter = 1) => {
     const filter = options.filter ?? 'all';
     const dark = options.theme === 'dark';
-    const palette = dark ? nightColors : colors;
+    const versioned = options.animationVersion === 'half-court-v1';
+    const palette = dark ? nightColors : versioned ? diagramColors : colors;
     const court = options.court === 'full' ? 'full' : 'half';
     const direction = options.direction === 'left' ? 'left' : 'right';
     const metrics = PL.courtGeometry(court, direction);
@@ -572,12 +603,21 @@
       max: [left + width, top + height].map(value => value / drawingUnit),
       fieldLength: length / drawingUnit, fieldBreadth: fieldWidth / drawingUnit,
     };
-    const tokens = separateTokens(frame.players || [], drawing);
+    // Measured teaching diagrams use pre-spaced anchors, including the actual
+    // out-of-bounds passer. Avoid drifting away from the marked screen point.
+    const tokens = options.measuredDiagram || versioned
+      ? (frame.players || []).filter(player => !versioned || player.placed !== false).map(player => {
+        const at = project([player.x, player.y]);
+        return { ...player, at, drawn: at, radius: options.diagramRadius || (court === 'full' ? 19 : 13) };
+      })
+      : separateTokens(frame.players || [], drawing);
     const event = PL.transitionEvent(frame);
-    const actions = frame.actions || [];
+    const actions = (frame.actions || []).concat(versioned ? frame.annotations || [] : []);
     const routes = (event ? actions.filter(action => !PL.isBallRouteAction(action)) : actions)
       .concat(event ? [PL.eventAction(event)] : [], options.previewActions || []).filter(action => {
       const structural = normalizedKind(action.kind) === 'screen';
+      if (versioned && (action.hidden || options.routes === false || structural && Array.isArray(options.screens))) return false;
+      if (options.focusRoles?.length && !options.focusRoles.includes(action.player)) return false;
       return filter === 'all' || actionTeam(action) === filter || structural;
     });
     const routesWithGeometry = routes.map(route => {
@@ -616,7 +656,7 @@
         ${routesWithGeometry.filter(({ geometry }) => ballEventKinds.has(geometry.kind) && geometry.at)
           .map(({ action, geometry }) => eventMarker(geometry.at, action, tokens, palette)).join('')}
       </g>
-      ${options.showBall && ballCenter ? `<circle ${flight ? 'data-court-ball' : 'data-court-loose-ball'}="" cx="${ballCenter[0]}" cy="${ballCenter[1]}" r=".21" fill="#ffd173" stroke="#844228" stroke-width=".06" />` : ''}
+      ${options.showBall && ballCenter ? `<circle ${flight ? 'data-court-ball' : 'data-court-loose-ball'}="" cx="${ballCenter[0]}" cy="${ballCenter[1]}" r=".21" fill="#ffd173" stroke="#844228" stroke-width=".06" />` : ''}${versioned ? diagramScreens(frame, options) : ''}
     </svg>`;
   };
 

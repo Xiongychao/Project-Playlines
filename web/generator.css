@@ -19,7 +19,6 @@
 .creator-request summary { cursor: pointer; font-weight: 650; }
 .creator-request p { white-space: pre-wrap; }
 .creator-empty { min-height: 260px; display: grid; align-content: center; justify-items: start; }
-.creator-button.is-active { color: #29483c; background: #e9eee3; border-color: #abbfae; }
 .library-links { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 14px; }
 @media (max-width: 780px) {
   .creator-grid { grid-template-columns: minmax(0, 1fr); }
@@ -46,7 +45,4 @@
     border-inline: 0;
     border-radius: 0;
   }
-}
-@media (max-width: 520px) {
-  .top-actions .creator-button span { display: none; }
 }

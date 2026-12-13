@@ -43,12 +43,14 @@
     setTimeout(() => URL.revokeObjectURL(url), 15_000);
   }
 
+  PL.compilePortable = compile;
+  PL.downloadPortable = download;
+
   PL.renderGenerator = (host, { snapshot, reload = false } = {}) => {
     const state = PL.clone(reload ? latest : snapshot ?? latest);
     host.innerHTML = `<div class="creator-wrap">
-      <header class="creator-head creator-head-with-agent">
-        <div><h1>AI 生成战术</h1><p>描述开场、跑位和终结方式，生成一份可播放、逐帧查看的五对五战术应用。</p></div>
-        <a class="btn agent-entry" href="#agent" data-route="agent">战术 Agent</a>
+      <header class="creator-head">
+        <h1>AI 生成战术</h1><p>描述开场、跑位和终结方式，生成一份可播放、逐帧查看的五对五战术应用。</p>
       </header>
       <div class="creator-grid">
         <section class="creator-card">
@@ -112,7 +114,8 @@
         const html = await compile(result);
         if (disposed || sequence !== renderSequence) return;
         resultPanel.querySelector('iframe').srcdoc = html;
-        exportButton.disabled = false;
+        const checked=PL.validateAnimation?.(play,{stage:'export'});
+        exportButton.disabled = checked?.passed===false;
         exportButton.addEventListener('click', () => download(html, play.title));
       } catch {
         if (!disposed && sequence === renderSequence) report('预览程序加载失败，请重新打开页面后再试。', true);
@@ -133,6 +136,8 @@
       const request = new AbortController();
       active = request;
       submit.disabled = true;
+      submit.textContent = '生成中…';
+      form.setAttribute('aria-busy','true');
       example.disabled = true;
       report('在线模型正在编排十人的站位和关键帧…');
       try {
@@ -142,10 +147,14 @@
         });
         const data = await response.json();
         if (!response.ok || data.source !== 'ai' || !data.play) {
-          throw new Error(data.error || '没有收到可播放的战术。');
+          const issue=data.issues?.[0];
+          const details=issue ? [issue.rule,issue.frameId,issue.actors?.join('、'),Number.isFinite(issue.timeMs)?
+            `${(issue.timeMs/1000).toFixed(3)} 秒`:null].filter(Boolean).join(' · ') : '';
+          const message=data.error || '没有收到可播放的战术。';
+          throw new Error([message,details].filter(Boolean).join(' · '));
         }
         if (disposed || active !== request) return;
-        state.result = { prompt, play: data.play, source: data.source };
+        state.result = { prompt, play: data.play, source: data.source, receipt:data.receipt };
         const stored = save(state);
         report(stored ? '需求与结果已存入当前浏览器。' : '生成已完成，浏览器存储失败。请下载 HTML。', !stored);
         void renderResult();
@@ -155,12 +164,14 @@
         if (active === request) {
           active = null;
           submit.disabled = false;
+          submit.textContent = '生成战术应用';
+          form.removeAttribute('aria-busy');
           example.disabled = false;
         }
       }
     });
     example.addEventListener('click', () => {
-      const lecture = PL.teaching.find((play) => play.id === 'roll');
+      const lecture = PL.currentLesson?.('roll') || PL.teaching.find((play) => play.id === 'roll');
       if (!lecture) return report('离线示例暂时无法读取。', true);
       if (state.result?.source !== 'example' || state.result.play?.id !== lecture.id) {
         const play = PL.clone(lecture);

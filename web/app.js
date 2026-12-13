@@ -58,7 +58,7 @@
     film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16m10-16v16M3 9h4m-4 6h4m10-6h4m-4 6h4"/>',
     external: '<path d="M13 4h7v7m0-7-9 9m7 0v6H5V6h6"/>',
     refresh: '<path d="M5 12a7 7 0 1 1 2 5m-2-9v4h4"/>',
-    sparkles: '<path d="M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/>'
+    chat: '<path d="M20 12a3 3 0 0 1-3 3H9l-5 4V7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3zM8 8h8m-8 3h5"/>'
   };
 
   PL.icon = (name, size = 18) => `<svg class="ui-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.circle}</svg>`;
@@ -84,17 +84,66 @@
     cachedRecords = records;
   }
 
-  function writePlay(play, formal) {
-    const records = clone(loadRecords());
+  const supportedAnimation = play => !play?.animationVersion || play.animationVersion === 'half-court-v1' &&
+    (!play.rulesVersion || play.rulesVersion === 'half-court-v1');
+  function editableRecords() {
+    const records = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
+    if (!Array.isArray(records)) throw recordError('浏览器记录无法读取。','PLAYLINES_STORAGE');
+    return records;
+  }
+
+  function recordError(message, code, validation) {
+    return Object.assign(new Error(message),{code,validation});
+  }
+
+  function writePlay(play, formal, {agentSessionId,expectedRevision} = {}) {
+    let records = editableRecords();
+    const snapshot = records.find(record => record.id === play.id);
+    if (expectedRevision !== undefined && expectedRevision !== (snapshot?.date ?? null)) {
+      throw recordError('另一标签页已更新战术。请重载或另存副本。','PLAYLINES_STORAGE_CONFLICT');
+    }
+    const origin = snapshot?.draft || snapshot?.formal;
+    if (!supportedAnimation(play) || origin && origin.animationVersion !== play.animationVersion) {
+      throw recordError('此战术的动画版本需要以原版本打开，或明确按新版另存。','PLAYLINES_VERSION');
+    }
+    if (formal && play.animationVersion) {
+      const validation = PL.validateAnimation?.(play);
+      if (!validation?.passed) {
+        throw recordError(validation?.issues?.[0]?.message || '战术尚未通过保存前检查。','PLAYLINES_VALIDATION',validation);
+      }
+      records = editableRecords();
+    }
     let row = records.find(record => record.id === play.id);
+    if ((row?.date ?? null) !== (snapshot?.date ?? null)) {
+      throw recordError('另一标签页已更新战术。请重载或另存副本。','PLAYLINES_STORAGE_CONFLICT');
+    }
     if (!row) {
       row = {id: play.id, formal: null, draft: null};
       records.push(row);
     }
     row.date = Math.max(Date.now(),(Number(row.date) || 0) + 1);
     row.draft = formal ? null : clone(play);
-    if (formal) row.formal = clone(play);
+    const completedSession = formal ? row.agentSessionId : null;
+    if (formal) {
+      row.formal = clone(play);
+      if (completedSession) row.completedAgentSessionId = completedSession;
+      delete row.agentSessionId;
+    } else if (agentSessionId) {
+      row.agentSessionId = agentSessionId;
+    }
     putRecords(records);
+    if (formal) {
+      try { PL.completeAgentSession?.(play.id, completedSession); }
+      catch { /* The formal record already marks its Agent session as saved. */ }
+    }
+  }
+
+  function unchangedRecord(records, snapshot) {
+    const live = records.find(record=>record.id===snapshot.id);
+    if (!live || live.date !== snapshot.date) {
+      throw recordError('另一标签页已更新战术。请重载后再处理。','PLAYLINES_STORAGE_CONFLICT');
+    }
+    return live;
   }
 
   PL.getDraft = id => {
@@ -103,21 +152,29 @@
   };
   PL.draftVersion = id => loadRecords().find(record => record.id === id)?.date ?? null;
   PL.hasDraft = id => loadRecords().some(record => record.id === id && !!record.draft);
+  PL.hasFormalAgentSession = id => loadRecords().some(record => record.completedAgentSessionId === id && !!record.formal);
   PL.getPlay = id => clone((PL.teaching || []).find(p => p.id === id) ||
+    (PL.historicalTeaching || []).find(p => p.id === id) ||
     (PL.actionLab?.id === id ? PL.actionLab : null) ||
     loadRecords().find(r => r.id === id)?.formal);
-  PL.saveDraft = play => writePlay(play, false);
-  PL.saveFormal = play => writePlay(play, true);
+  PL.currentLesson = key => (PL.teaching || []).find(play=>play.id===(PL.teachingPresets?.[key] ?? key));
+  PL.saveDraft = (play,options) => writePlay(play, false, options);
+  PL.saveFormal = (play,options) => writePlay(play, true, options);
 
   PL.preview = (play, opts = {}) => {
-    PL.go('player', {id:play.id, preview:'1', frameIndex:opts.frameIndex, scenario:opts.scenario},
+    PL.go('player', {id:play.id, preview:'1', frameIndex:opts.frameIndex, scenario:opts.scenario, at:opts.time,
+      speed:opts.speed, actors:opts.actors?.join(',')},
       {preview:clone(play), trigger:opts.trigger});
   };
   PL.getPreview = () => clone(previews.get(current?.key));
   PL.returnEditor = () => PL.back();
   PL.copyLesson = (play, scenario, options) => {
     const selected = play.scenarios?.find(s => s.id === scenario);
-    const frames = clone(selected?.frames || play.frames).map(({ motionActions = [], actions = [], ...frame }) => {
+    const alternate = play.comparison?.id && play.comparison.id === scenario ? play.comparison : null;
+    const sourceFrames = clone(selected?.frames || play.frames);
+    const alternateIndex = alternate ? sourceFrames.findIndex(frame=>frame.id === alternate.frameId) : -1;
+    if (alternateIndex >= 0) sourceFrames[alternateIndex] = clone(alternate.frame);
+    const frames = play.animationVersion ? sourceFrames : sourceFrames.map(({ motionActions = [], actions = [], ...frame }) => {
       const shown = new Set(actions.map(action => `${action.kind}:${action.player}`));
       return { ...frame, actions: [...actions, ...motionActions.filter(action => !shown.has(`${action.kind}:${action.player}`))] };
     });
@@ -125,6 +182,11 @@
       ...clone(play), id: PL.newId(), title: `${play.title}（副本）`, side: 'personal',
       source: undefined, related: undefined, scenarios: undefined, referenceUrl: undefined, frames
     };
+    if (alternate) {
+      draft.title = `${play.title} · ${alternate.title}（副本）`;
+      draft.sourceBranch = alternate.id;
+      delete draft.comparison;
+    }
     if (play.caseRef) {
       draft.caseRef = clone({
         ...play.caseRef, title: play.title, source: play.source,
@@ -141,15 +203,17 @@
   };
 
   function copyTeamExample() {
-    const example = PL.samples?.find(play => play.id === 'team-pnr');
+    const example = PL.teachingCatalog ? PL.currentLesson('roll') : PL.samples?.find(play => play.id === 'team-pnr');
     if (!example) return;
     try {
       const id = PL.newId();
-      PL.saveFormal({ ...clone(example), id, title: '示例 · 本队挡拆应对' });
+      PL.saveFormal(PL.teachingCatalog
+        ? { ...clone(example), id, side:'personal', title:'示例 · 挡拆顺下', related:undefined }
+        : { ...clone(example), id, title:'示例 · 本队挡拆应对' });
       PL.toast('示例已添加到我的战术');
       PL.go('player', { id });
-    } catch {
-      PL.toast('无法写入浏览器存储，示例未添加');
+    } catch (error) {
+      PL.toast(error.code === 'PLAYLINES_VALIDATION' ? error.message : '无法写入浏览器存储，示例未添加');
     }
   }
 
@@ -309,7 +373,7 @@
     if (route.preview && route.view === 'player') {
       return PL.getDraft(route.id) ? {hash:PL.href('editor',{id:route.id}),label:'返回画板'} : null;
     }
-    if (route.view === 'agent') return {hash:'#generate',label:'返回 AI 生成'};
+    if (route.view === 'agent') return {hash:'#personal',label:'返回我的战术'};
     if (route.view === 'legend' || (play && (play.side !== 'personal' || play.id === 'action-lab'))) {
       return {hash:PL.href('teaching',{side:play?.side === 'defense' ? 'defense' : 'offense'}),label:'返回教学库'};
     }
@@ -419,7 +483,7 @@
   function header(route) {
     const player = route.view === 'player' && (route.preview ? PL.getPreview() : PL.getPlay(route.id));
     const active = route.view === 'teaching' || route.view === 'legend' || (player && (player.side !== 'personal' || player.id === 'action-lab')) ? 'teaching' :
-      ['generate','agent'].includes(route.view) ? 'generate' : 'personal';
+      ['generate','agent'].includes(route.view) ? route.view : 'personal';
     masthead.innerHTML = `<div class="topbar"><div class="topbar-inner">
       <a class="brand" href="#personal" data-route="personal" aria-label="Playlines 首页">${logo}<span>Playlines<span class="brand-period">.</span></span></a>
       <nav class="main-nav" aria-label="工作区">
@@ -427,7 +491,7 @@
         <a class="${active==='teaching'?'active':''}" href="#teaching" data-route="teaching"${route.view==='teaching'?' aria-current="page"':''}>教学库</a>
       </nav>
       <div class="top-actions">
-        <a class="btn creator-button ${active==='generate'?'is-active':''}" data-route="generate" href="#generate" aria-label="AI 生成" title="AI 生成">${i('sparkles',16)}<span>AI 生成</span></a>
+        <a class="btn agent-entry-button${active==='agent'?' is-active':''}" data-route="agent" href="#agent"${active==='agent'?' aria-current="page"':''}>${i('chat',16)}<span>战术 Agent</span></a>
         <a class="btn primary top-new" data-route="editor" href="#editor?id=new" title="新建战术">${i('plus',17)}<span>新建战术</span></a>
       </div>
     </div></div>`;
@@ -489,14 +553,20 @@
       case 'personal':
       case 'teaching': renderLibrary(surface, entry); break;
       case 'generate': dispose = PL.renderGenerator?.(surface,{snapshot,reload}); break;
-      case 'agent': dispose = PL.renderTacticAgent?.(surface); break;
+      case 'agent': dispose = PL.renderTacticAgent?.(surface,{snapshot}); break;
       case 'legend': dispose = PL.renderLegend?.(surface,{snapshot}); break;
       case 'editor':
-        if (routeExists(entry)) dispose = PL.renderEditor?.(surface,{...route,snapshot,reload});
+        if (routeExists(entry)) {
+          if (supportedAnimation(PL.getDraft(route.id))) dispose = PL.renderEditor?.(surface,{...route,snapshot,reload});
+          else renderUnsupportedVersion(surface);
+        }
         break;
       case 'player': {
         const play = route.preview ? PL.getPreview() : PL.getPlay(route.id);
-        if (play?.id === route.id) dispose = PL.renderPlayer?.(surface,play,{...route,snapshot,preview:!!route.preview});
+        if (play?.id === route.id) {
+          if (supportedAnimation(play)) dispose = PL.renderPlayer?.(surface,play,{...route,snapshot,preview:!!route.preview});
+          else renderUnsupportedVersion(surface);
+        }
         break;
       }
     }
@@ -528,7 +598,12 @@
     const frames = play.frames?.length ? play.frames : play.scenarios?.[0]?.frames || [];
     const frame = teaching ? frames[play.thumbnailFrame] || frames[1] || frames[0] :
       frames.find(f=>f.actions?.some(a=>a.kind==='screen')) || frames[1] || frames[0];
-    return frame ? PL.court(frame,{court:play.court,direction:play.direction,filter:play.side==='personal'?'all':play.side}) : '';
+    return frame && supportedAnimation(play) ? PL.court(frame,play.animationVersion
+      ? {...play,filter:'all',diagramTime:frame.t}
+      : {court:play.court,direction:play.direction,filter:play.side==='personal'?'all':play.side}) : '';
+  }
+  function renderUnsupportedVersion(container) {
+    container.innerHTML = '<section class="not-found"><h1>战术版本暂不可读取</h1><p>请使用支持该动画版本的 Playlines 打开。浏览器中的原始记录已保留。</p></section>';
   }
   const dateText = time => time ? new Intl.DateTimeFormat('zh-CN',{month:'long',day:'numeric',timeZone:'Asia/Shanghai'}).format(time) : '刚刚';
   function card(play, record, teaching) {
@@ -540,13 +615,13 @@
     const description = play.description || (status==='草稿' ? '继续布置站位和关键帧。' : '');
     const competition = teaching && play.caseRef ? play.game?.competition : '';
     const { aspectRatio } = PL.courtGeometry(play.court, play.direction);
-    return `<article class="tactic-card"${competition ? ` data-case-id="${e(play.id)}"` : ''}>
+    return `<article class="tactic-card"${teaching && play.caseRef ? ` data-case-id="${e(play.id)}"` : ''}>
       <a href="${href}" data-route="${destination}" class="card-open" aria-label="${e(play.title)}，${teaching?'查看演示':status==='草稿'?'继续编辑':'打开回放'}">
         <div class="card-court" style="--card-court-ratio:${aspectRatio}">${cardCourt(play,teaching)}</div>
         <div class="card-content">
         <div class="card-labels"><span class="card-category">${e((teaching ? play.family : null) || play.category || (play.court==='full'?'全场':'半场'))}</span>
           ${teaching?`<span class="source-label">${e(play.source || '基础示范')}</span>`:`<span class="status-chip ${status==='已保存'?'saved':status==='草稿'?'draft':'updated'}"><span></span>${status}</span>`}</div>
-          <h3>${e(play.title || '未命名战术')}</h3>
+          <h3>${teaching && play.displayNumber ? e(play.displayNumber)+' · ' : ''}${e(play.title || '未命名战术')}</h3>
           ${competition ? `<p class="card-match">${e(competition)}</p>` : ''}
           ${description?`<p class="card-desc">${e(description)}</p>`:''}
           ${tags.length?`<div class="card-tags">${tags.map(tag=>`<span>${e(tag)}</span>`).join('')}</div>`:''}
@@ -559,7 +634,7 @@
   }
 
   function hero(heading,subheading,button,teaching) {
-    const example = (PL.teaching || []).find(play => play.id=== (teaching?'defense':'roll'));
+    const example = PL.currentLesson(teaching ? 'defense' : 'roll');
     const frames = example?.scenarios?.[0]?.frames || example?.frames || [];
     const frame = frames[2] || frames[1] || frames[0];
     return `<section class="library-hero ${teaching?'hero-teaching':''}">
@@ -582,16 +657,16 @@
     const local = prefs;
     let popover;
     const heading = teaching?'教学库':'我的战术';
-    const welcome = teaching?'从进攻与防守两个视角，拆解同一个回合。':'布置十人、编排跑位，保存每一次战术推演。';
+    const welcome = teaching ? '按回合学习半场进攻与防守，逐段核对站位和球权。' : '布置十人、编排跑位，保存每一次战术推演。';
     const callToAction = teaching
-      ? '<a class="btn hero-btn" data-route="player" href="#player?id=roll">播放挡拆顺下 '+i('play',16)+'</a>'
+      ? `<a class="btn hero-btn" data-route="player" href="${PL.href('player',{id:PL.currentLesson('roll')?.id})}">播放挡拆顺下 ${i('play',16)}</a>`
       : '<a class="btn hero-btn" data-route="editor" href="#editor?id=new">'+i('plus',17)+' 开始画战术</a>';
     container.innerHTML = `<div class="library-wrap">
       ${hero(heading,welcome,callToAction,teaching)}
       <section class="library-body" aria-label="${heading}列表">
         <div class="library-heading"><h2>${teaching?'教学示范':'战术列表'}</h2>
         <div class="library-links"><a class="inline-link" href="${teaching?'#legend':'#teaching'}" data-route="${teaching?'legend':'teaching'}">${i(teaching?'layers':'book',16)} ${teaching?'动作图例':'浏览教学库'} ${i('chevron-right',14)}</a>
-        ${teaching?'<a class="inline-link" href="#player?id=action-lab" data-route="player">动作图形练习</a>':''}</div></div>
+        ${teaching?'<a class="inline-link" href="#player?id=action-lab" data-route="player">动作图形练习</a><a class="inline-link" href="./core-actions.html">核心动作教学库</a><a class="inline-link" href="./action-calibration.html">动作校准示意</a>':'<a class="inline-link creator-button" href="#generate" data-route="generate">单次 AI 生成</a>'}</div></div>
         <div id="library-controls"></div>
         <div class="list-meta" id="list-meta"></div>
         <div id="library-results"></div>
@@ -627,7 +702,7 @@
         if (!teaching && ((local.status==='draft' && !record.draft) || (local.status==='saved' && !record.formal))) return false;
         const game = play.game;
         const searchTerms = teaching
-          ? [play.title,play.category,play.family,play.description,play.league,game?.competition,game?.team,game?.opponent,
+          ? [play.title,play.displayNumber,play.category,play.family,play.description,play.league,game?.competition,game?.team,game?.opponent,
             ...(game?.aliases||[]),...(play.tags||[]),...(play.aliases||[]),...(play.keywords||[])]
           : [play.title];
         const name = searchTerms.join(' ').toLowerCase();
@@ -761,10 +836,19 @@
         event.preventDefault();
         const title = new FormData(event.target).get('title').trim();
         if (!title) {dialog.querySelector('.form-error').hidden=false;return;}
-        if (row.formal) row.formal.title=title;
-        if (row.draft) row.draft.title=title;
-        try {putRecords(records); PL.toast('战术已重命名'); PL.go('personal',{},{refresh:true});}
-        catch {PL.toast('浏览器存储不可用，重命名未完成');}
+        try {
+          const liveRecords = editableRecords();
+          const live = unchangedRecord(liveRecords,row);
+          if (!supportedAnimation(live.draft || live.formal)) {
+            throw recordError('请在支持该版本的 Playlines 修改名称。','PLAYLINES_VERSION');
+          }
+          if (live.formal) live.formal.title=title;
+          if (live.draft) live.draft.title=title;
+          live.date=Math.max(Date.now(),(Number(live.date)||0)+1);
+          putRecords(liveRecords); PL.toast('战术已重命名'); PL.go('personal',{},{refresh:true});
+        } catch (error) {
+          PL.toast(error.code ? error.message : '浏览器存储不可用，重命名未完成');
+        }
       });
       return;
     }
@@ -776,8 +860,13 @@
         actions:'<button class="btn" type="button" data-close-dialog autofocus>取消</button><button class="btn danger" type="button" data-delete>删除战术</button>'
       });
       dialog.querySelector('[data-delete]').addEventListener('click',()=>{
-        try {putRecords(records.filter(r=>r.id!==id));PL.toast('战术已删除');PL.go('personal',{},{refresh:true});}
-        catch {PL.toast('浏览器存储不可用，删除未完成');}
+        try {
+          const liveRecords=editableRecords();
+          unchangedRecord(liveRecords,row);
+          putRecords(liveRecords.filter(r=>r.id!==id));PL.toast('战术已删除');PL.go('personal',{},{refresh:true});
+        } catch (error) {
+          PL.toast(error.code ? error.message : '浏览器存储不可用，删除未完成');
+        }
       });
     }
   }

@@ -3,12 +3,20 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { loadCompetition } from '../lib/competition.mjs';
+import { loadHalfCourtCatalog, readFrozenHalfCourtReport, teachingOpeningIndex } from '../lib/half-court-catalog.mjs';
+import { browserAnimationRules } from '../lib/animation-rules-browser.mjs';
+import { buildActionTemplates, browserActionTemplateSource } from '../lib/animation-templates.mjs';
+import { buildActionCalibration, buildCoreActions, calibrationFile, referenceFile } from './build-action-review.mjs';
+import { browserTimelineSource } from './timeline-source.mjs';
 
 const source = new URL('../web/', import.meta.url);
 export const competitionMode = process.env.PLAYLINES_COMPETITION_MODE || 'release';
+const teachingVersion = process.env.PLAYLINES_TEACHING_VERSION || 'current';
 const outputPaths = { release: '../dist/', acceptance: '../test-results/competition-acceptance/', rollback: '../test-results/competition-rollback/' };
 if (!Object.hasOwn(outputPaths, competitionMode)) throw new Error(`未知的实战战术构建模式：${competitionMode}`);
-export const output = new URL(outputPaths[competitionMode], import.meta.url);
+if (!['current','legacy'].includes(teachingVersion)) throw new Error(`未知的教学目录版本：${teachingVersion}`);
+const historicalRelease = teachingVersion === 'legacy' && competitionMode === 'release';
+export const output = new URL(historicalRelease ? '../test-results/competition-history/' : outputPaths[competitionMode], import.meta.url);
 const assets = [
   'base.css', 'court.css', 'editor.css', 'player.css', 'generator.css', 'agent.css',
   'app.js', 'court.js', 'match.js', 'editor.js', 'player.js', 'generator.js', 'agent.js', 'start.js', 'icon.svg'
@@ -16,49 +24,75 @@ const assets = [
 const templateNames = ['index.html', 'standalone.html', 'standalone.js', 'standalone.css', 'sw.js'];
 export const agentModuleNames = ['tactic-agent-rules.mjs', 'tactic-agent.mjs', 'tactic-agent-http.mjs'];
 export const agentCatalogFile = 'server/agent-catalog.json';
-export const builtFiles = ['index.html', ...assets, 'standalone.html', 'sw.js'];
+export const builtFiles = ['index.html', ...assets, 'timeline-core.js', 'animation-rules.js', 'standalone.html', referenceFile, calibrationFile, 'sw.js'];
 
 export async function build() {
   const files = [...assets, ...templateNames];
-  const contents = await Promise.all(files.map((name) => readFile(new URL(name, source), 'utf8')));
+  const [contents, timelineScript, ruleScript, templateScript] = await Promise.all([
+    Promise.all(files.map(name=>readFile(new URL(name,source),'utf8'))),
+    browserTimelineSource(), browserAnimationRules(), browserActionTemplateSource()
+  ]);
   const text = Object.fromEntries(files.map((name, index) => [name, contents[index]]));
   const legacy = { window: { PL: {} } };
-  runInNewContext([text['court.js'], text['match.js']].join('\n;\n'), legacy, { timeout: 1000 });
+  runInNewContext([timelineScript,text['court.js'], text['match.js']].join('\n;\n'), legacy, { timeout: 1000 });
   const { teaching, actionLab } = legacy.window.PL;
   const { mode, dataVersion, manifestVersion, plays, counts } = await loadCompetition({
     mode: competitionMode,
     manifestPath: process.env.PLAYLINES_COMPETITION_MANIFEST,
     reservedIds: [...teaching.map((play) => play.id), actionLab.id],
   });
-  const registration = JSON.stringify({ mode, dataVersion, manifestVersion, counts, plays })
+  const current = competitionMode === 'release' && !historicalRelease
+    ? await loadHalfCourtCatalog({
+        manifestPath:process.env.PLAYLINES_HALF_COURT_MANIFEST,
+        reservedIds:[...teaching.map(play=>play.id), ...plays.map(play=>play.id), actionLab.id]
+      }) : null;
+  const actionTemplates = buildActionTemplates();
+  const registration = JSON.stringify({
+    legacy:{ mode, dataVersion, manifestVersion, counts, plays },
+    current, actionTemplates
+  })
     .replace(/</g, '\\u003c');
   const teachingBundle = `${text['match.js']}\n;(() => {
-  const { plays, ...catalog } = ${registration};
-  window.PL.teaching.push(...plays);
-  window.PL.competition = Object.freeze(catalog);
-})();\n`;
-  const released = mode === 'release' ? { plays, dataVersion } : await loadCompetition({ mode: 'release' });
-  const teachingVersion = `teaching-${createHash('sha256').update(text['match.js']).digest('hex').slice(0, 12)}`;
-  const catalog = JSON.stringify({ dataVersion: released.dataVersion, plays: [...teaching, ...released.plays].map((play) => ({
-    id: play.id, title: play.title, family: play.family, court: play.court, direction: play.direction, tags: play.tags, keywords: play.keywords,
-    sourceVersion: play.caseRef?.dataVersion ?? (released.plays.includes(play) ? released.dataVersion : teachingVersion),
-    frames: [{ players: play.frames[0].players, ball: play.frames[0].ball }],
-    roleActions: play.frames.flatMap((frame) => [...(frame.actions ?? []), ...(frame.motionActions ?? [])])
-      .filter(({ kind }) => ['screen','pass','shot','pullup'].includes(kind))
-      .map(({ kind, player, target, defender }) => ({ kind, player, target, defender })),
-  })) });
-  const program = ['window.PL = {};', text['court.js'], text['player.js'], text['standalone.js']].join('\n;\n');
+  const PL = window.PL;
+  const { current, legacy, actionTemplates } = ${registration};
+  const { plays, ...historical } = legacy;
+  PL.historicalTeaching = [...PL.teaching, ...plays];
+  PL.historicalCompetition = Object.freeze(historical);
+  if (current) {
+    const { plays:active, presets, ...catalog } = current;
+    PL.teaching = active;
+    PL.teachingPresets = Object.freeze(presets);
+    PL.teachingCatalog = Object.freeze(catalog);
+  } else {
+    PL.teaching = PL.historicalTeaching;
+  }
+  PL.competition = PL.teachingCatalog ?? PL.historicalCompetition;
+  PL.actionTemplates = Object.freeze(actionTemplates);
+})();\n${templateScript}\n`;
+  const agentLessons = mode === 'acceptance' ? (await loadCompetition({ mode:'release' })).plays : plays;
+  const legacyVersion = `teaching-${createHash('sha256').update(text['match.js']).digest('hex').slice(0, 12)}`;
+  const catalog = JSON.stringify({
+    ...teachingOpeningIndex(current?.plays ?? [...teaching,...agentLessons], current?.dataVersion ?? dataVersion, legacyVersion),
+    manifestVersion:current?.manifestVersion ?? manifestVersion,
+    templates:actionTemplates
+  });
+  const program = ['window.PL = {};', timelineScript, text['court.js'], ruleScript, text['player.js'], text['standalone.js']].join('\n;\n');
   const script = program.replace(/<\/script/gi, '<\\/script');
   const scriptHash = `'sha256-${createHash('sha256').update(script).digest('base64')}'`;
   const standalone = text['standalone.html']
     .replace('__SCRIPT_HASH__', scriptHash)
     .replace('/* PLAYER_STYLES */', () => [text['court.css'], text['standalone.css']].join('\n'))
     .replace('/* PLAYER_SCRIPT */', () => script);
-  const serverCode = await Promise.all([...agentModuleNames, 'generation.mjs', 'generation-http.mjs']
+  const coreActions = current ? await readFrozenHalfCourtReport() : await buildCoreActions(text['court.js'], text['player.js'], plays);
+  const calibration = await buildActionCalibration(text['court.js'],text['player.js']);
+  const serverCode = await Promise.all([...agentModuleNames, 'generation.mjs', 'generation-http.mjs',
+    'animation-template-compiler.mjs', 'generation-template.mjs']
     .map((file) => readFile(new URL(`../lib/${file}`, import.meta.url), 'utf8')));
-  const entryCode = await Promise.all(['../api/tactic-agent.mjs', '../api/generate.mjs', '../server.mjs', './build.mjs', './build-worker.mjs']
+  const entryCode = await Promise.all(['../api/tactic-agent.mjs', '../api/generate.mjs', '../server.mjs', '../lib/half-court-catalog.mjs',
+    './build.mjs', './build-worker.mjs']
     .map((file) => readFile(new URL(file, import.meta.url), 'utf8')));
-  const revision = createHash('sha256').update([...contents, registration, catalog, ...serverCode, ...entryCode].join('\u0000')).digest('hex').slice(0, 18);
+  const revision = createHash('sha256').update([...contents, timelineScript, ruleScript, registration,
+    templateScript, catalog, coreActions, calibration, ...serverCode, ...entryCode].join('\u0000')).digest('hex').slice(0, 18);
   const worker = text['sw.js']
     .replace('__REVISION__', revision)
     .replace('/* PRECACHE */ []', JSON.stringify(['/', ...builtFiles.filter((name) => name !== 'sw.js').map((name) => `/${name}`)]));
@@ -68,7 +102,11 @@ export async function build() {
     'index.html': text['index.html'].replace('__SCRIPT_HASH__', scriptHash)
       .replace('<head>', `<head>\n<meta name="playlines-build" content="${revision}">`),
     'match.js': teachingBundle,
+    'timeline-core.js': timelineScript,
+    'animation-rules.js': ruleScript,
     'standalone.html': standalone,
+    [referenceFile]: coreActions,
+    [calibrationFile]: calibration,
     'sw.js': worker
   })[name] ?? text[name])));
   return revision;

@@ -3,8 +3,10 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createContext, runInContext } from 'node:vm';
 import { meters, near } from './court-checks.mjs';
+import { browserTimelineSource } from '../scripts/timeline-source.mjs';
 
 const scope = createContext({ window: {} });
+runInContext(await browserTimelineSource(), scope);
 for (const source of ['court.js', 'player.js']) {
   runInContext(readFileSync(new URL(`../web/${source}`, import.meta.url), 'utf8'), scope);
 }
