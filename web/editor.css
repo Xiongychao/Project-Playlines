@@ -165,5 +165,5 @@
 [data-ed-draft-controls]{display:inline-flex;gap:6px}
 [data-ed-template-board]{margin-block:10px}
 .ed-modal [data-field="template-time"]{padding-inline:0}
-.ed-court [data-screen-id],.ed-court [data-route-annotation]{cursor:grab;touch-action:none}
-.ed-court.dragging [data-screen-id],.ed-court.dragging [data-route-annotation]{cursor:grabbing}
+.ed-court [data-screen-id],.ed-court [data-route-annotation],.ed-court [data-route-endpoint]{cursor:grab;touch-action:none}
+.ed-court.dragging [data-screen-id],.ed-court.dragging [data-route-annotation],.ed-court.dragging [data-route-endpoint]{cursor:grabbing}

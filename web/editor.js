@@ -2378,7 +2378,7 @@
     }
     function reservePlayerDrag(event) {
       // SVG hit targets can otherwise yield vertical drags to the surrounding scroll gesture.
-      if (activeTool==='move' && event.cancelable && event.target.closest(`${draggableMarker},[data-screen-id],[data-route-annotation]`)) event.preventDefault();
+      if (activeTool==='move' && event.cancelable && event.target.closest(`${draggableMarker},[data-screen-id],[data-route-annotation],[data-route-endpoint]`)) event.preventDefault();
     }
     function translatedAnnotation(action, distance) {
       const points=[...action.points,...[action.control,action.at].filter(Array.isArray)];
@@ -2392,13 +2392,14 @@
       const court=event.target.closest('.ed-court');
       if (!court || event.button!==0 || activeLayer() || drag) return;
       const marker=event.target.closest(draggableMarker);
-      const id=marker?.dataset.player || marker?.dataset.inboundAnchor;
+      const endpoint=event.target.closest('[data-route-endpoint]')?.getAttribute('data-route-endpoint');
+      const id=marker?.dataset.player || marker?.dataset.inboundAnchor || endpoint;
       const screen=event.target.closest('[data-screen-id]')?.getAttribute('data-screen-id');
       const annotationId=event.target.closest('[data-route-annotation]')?.getAttribute('data-route-annotation');
       const annotation=current().annotations?.find(item=>item.id===annotationId);
       const pickedScreen=screenList().find(item=>item.id===screen);
       const origin=pickedScreen && !id?PL.unprojectCourtPoint(pickedScreen.center,play.court):annotation?.points?.[0] || coordinates(current(),id);
-      drag={id,screen,annotation,origin,x:event.clientX,y:event.clientY,court,
+      drag={id,screen,annotation,endpoint,origin,x:event.clientX,y:event.clientY,court,
         pointer:event.pointerId,moved:false,start:stagePoint(event)};
       court.setPointerCapture(event.pointerId);
     }
@@ -2427,7 +2428,14 @@
         return;
       }
       const players=frame.players.map((player)=>player.id===drag.id?{...player,x:location[0],y:location[1]}:player);
-      drag.court.innerHTML=courtFor({...frame,players},{selected:drag.id});
+      const next={...frame,players};
+      if (drag.endpoint) {
+        const preview=action=>action.player===drag.endpoint && routeKinds.has(action.kind)
+          ? recalculateAction(action,next,prior(),frame,prior(),play.court,play.direction) : action;
+        next.actions=frame.actions.map(preview);
+        if(frame.motionActions) next.motionActions=frame.motionActions.map(preview);
+      }
+      drag.court.innerHTML=courtFor(next,{selected:drag.id,editScreens:true,editRoutes:true});
     }
     function pointerUp(event) {
       if (!drag || drag.pointer!==event.pointerId) return;
