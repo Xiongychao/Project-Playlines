@@ -79,7 +79,9 @@ test('checks possession after expanding a template and carries its stages into a
   assert.deepEqual(source.decisionFrameIds,['open','set','catch','shot']);
   assert.ok(source.frames.some(item=>item.parentFrameId===anchor.id&&item.decision===false));
   assert.equal(anchor.ballEvent.target,'o2');
-  assert.equal(checkTactic({...draft,subactions:[]},options).issues[0].rule,'ball.unexplained');
+  const missingEvent=checkTactic({...draft,subactions:[]},options).issues[0];
+  assert.deepEqual([missingEvent.rule,missingEvent.code,missingEvent.frameId,missingEvent.actors],
+    ['R08','ball.unexplained_transfer','catch',['o1','o2']]);
   const broken=structuredClone(draft);
   broken.frames[2].positions.o3.x+=1;
   assert.equal(checkTactic(broken,options).issues[0].code,'template.boundary');

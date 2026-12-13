@@ -143,6 +143,30 @@ test('HC-10 and HC-11 use same trajectory guard for direct generation, Agent can
   assert.ok(issue(generated,'ball.unexplained_transfer'));
 });
 
+test('HC-10 reports the same carrier, receiver and time for an unexplained transfer across entry points',async()=>{
+  const raw=plan();
+  const valid=await generatePlan('半场底线反切',{
+    environment:{PLAYLINES_AI_API_KEY:'fixture'},fetcher:()=>Response.json(upstreamResult(raw))
+  });
+  const altered=structuredClone(valid);
+  altered.frames.at(-1).actions=[];
+  delete altered.frames.at(-1).ballEvent;
+  const manual=validateAnimation(altered).issues.find(item=>item.code==='ball.unexplained_transfer');
+  const invalid=structuredClone(raw);
+  invalid.frames.at(-1).actions=[];
+  let direct;
+  await assert.rejects(generatePlan('半场底线反切',{
+    environment:{PLAYLINES_AI_API_KEY:'fixture'},fetcher:()=>Response.json(upstreamResult(invalid))
+  }),error=>{direct=error.issue;return error.status===502;});
+  const agent=checkTactic({mode:'create',...invalid,frames:invalid.frames.map((frame,index)=>({...frame,id:`wrong-${index}`,t:index}))},
+    {animation:true,requirements:{requiredActions:[{kind:'pass',player:'o1',target:'o2'}]}}).issues[0];
+  const signature=({rule,code,actors,timeMs,branch})=>({rule,code,actors,timeMs,branch});
+  assert.deepEqual(signature(agent),signature(manual));
+  assert.deepEqual(signature(direct),signature(manual));
+  assert.equal(agent.frameId,'wrong-2');
+  assert.deepEqual(signature(manual),{rule:'R08',code:'ball.unexplained_transfer',actors:['o1','o2'],timeMs:8000,branch:'main'});
+});
+
 test('HC-13 checks hidden branches and ties confirmations to latest content',()=>{
   const play=lesson('O-09');
   const frames=structuredClone(play.frames);
