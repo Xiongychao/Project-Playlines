@@ -60,6 +60,9 @@ test('frozen report and candidate catalog preserve all activity, actions, ball o
   assert.deepEqual(byNumber.get('O-09').frames.map(frame=>frame.ball),['o1','o1','o1','o1','o1','o4',null]);
   assert.equal(byNumber.get('O-03').sourceKey,'nba-nuggets-hammer');
   assert.equal(byNumber.get('O-04').frames.length,18);
+  const lowPost = byNumber.get('D-04').frames[3];
+  assert.match(lowPost.note,/球飞行时蓝 4 保持弱侧防守位/);
+  assert.match(lowPost.trigger,/红 5 接稳后，蓝 4 才/);
 });
 
 test('half-court manifest rejects duplicate ids, missing lessons, dangling links and unreleased metadata', async t => {
