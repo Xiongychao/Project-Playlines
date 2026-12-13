@@ -3,6 +3,7 @@ import test from 'node:test';
 import { buildActionTemplates, browserActionTemplateSource } from '../lib/animation-templates.mjs';
 import { compileActionTemplate } from '../lib/animation-template-compiler.mjs';
 import { checkTactic } from '../lib/tactic-agent-rules.mjs';
+import { validateAnimation } from '../lib/animation-rules.mjs';
 import { animationVersion, projectCourtPoint, unprojectCourtPoint } from '../lib/timeline-core.mjs';
 import { runInNewContext } from 'node:vm';
 
@@ -18,6 +19,8 @@ test('exposes all calibration actions and the six distinct pick-and-roll defensi
     assert.ok(item.play.frames.every(frame=>frame.players.length===10));
     assert.equal(item.play.animationVersion,animationVersion);
     assert.equal(item.play.frames[0].actions.length,0);
+    const validation=validateAnimation(item.play);
+    assert.ok(validation.passed,JSON.stringify([item.id,validation.issues]));
   }
   const coverage=['CT-05','CT-06','CT-07','CT-08','CT-20','CT-21'].map(find);
   assert.equal(new Set(coverage.map(({option})=>option)).size,6);
