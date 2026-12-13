@@ -103,6 +103,12 @@ test('HC-08 tests six different coverages, four finish pairings and an empty exc
     const result=compileScreenDrill({ handler:'o1',screener:'o2',marker:'d1',partner:'d2',direction:'right',coverage,outcome });
     assert.equal(result.ok,true,JSON.stringify(result.issues));
     const timeline=createTimeline(result.play);
+    for (let ms=0;ms<=8000;ms+=10) {
+      const positions=timeline.at(ms/1000).frame.players.map(({x,y})=>projectCourtPoint([x,y]));
+      for (const [index,first] of positions.entries()) for (const point of positions.slice(index+1)) {
+        assert.ok(Math.hypot(first[0]-point[0],first[1]-point[1])>=.55,`${coverage} ${ms} ms`);
+      }
+    }
     tracks.add(JSON.stringify([1.8,2.4,3.6,4.2].map(t=>timeline.at(t).frame.players.filter(player=>['d1','d2'].includes(player.id)))));
     if (coverage==='switch') {
       const last=result.play.frames[4];

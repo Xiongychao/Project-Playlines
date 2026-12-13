@@ -321,7 +321,7 @@ async function verifyAI(browser, modelRequests, replacement, proxy) {
           if (key !== 'D') assert.ok(metrics.every(([width,height]) => width >= 44 && height >= 44), JSON.stringify(metrics));
           if (key === 'P') assert.ok(drawn.drawn[0] >= 330);
           const shortLayout=shortLandscapes[key] ? await compactPreview(preview,frame,viewport) : undefined;
-          const interaction = await moveReplay(frame,key !== 'D');
+          const interaction = await moveReplay(frame,key !== 'D',play.animationVersion ? 8 : 2);
           await screenshot(preview,`CB-T16-${court}-${key}.png`);
           rows.push({ viewport:key,court,prompt,expected:`${dimensions(court)}:15; 0.1 秒步进; d4 篮板`,drawn,metrics,shortLayout,interaction,hoop,result:'PASS' });
         } finally { await check.close(); }
@@ -371,7 +371,7 @@ async function verifyAI(browser, modelRequests, replacement, proxy) {
             assert.deepEqual(await flightSamples(portable),sample.flight);
             await checkBasket(portable,sample.kind);
           }
-          const interaction = await moveReplay(portable,key !== 'D');
+          const interaction = await moveReplay(portable,key !== 'D',sample.play.animationVersion ? 8 : 2);
           assert.deepEqual(failures,[]);
           offlineRows.push({viewport:key,court:sample.kind,sample:sample.sample,expected:sample.legacy ? 824/498 : dimensions(sample.kind)/15,drawn,shortLayout,interaction,result:'PASS'});
         } finally { await offline.close(); }

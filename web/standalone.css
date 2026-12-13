@@ -68,6 +68,14 @@ button:disabled { opacity: .55; cursor: default; }
   .slider input { min-width: 0; height: 44px; }
   #clock { grid-column: 1 / -1; justify-self: end; }
   #speed-control { grid-column: 1 / -1; }
+  .portable-versioned .transport { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .portable-versioned .transport button { grid-column: span 2; }
+  .portable-versioned .slider { grid-area: 2 / 1 / 3 / 4; }
+  .portable-versioned .slider span {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  .portable-versioned #speed-control { grid-area: 2 / 4 / 3 / 7; justify-self: end; }
+  .portable-versioned #clock { grid-area: 3 / 1 / 4 / 7; }
   .frame-tabs {
     grid-area: 2 / 2;
     align-self: start;

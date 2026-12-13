@@ -463,6 +463,23 @@ test('uses at most five calls and the active deadline also stops a non-cooperati
   });
 });
 
+test('guided switch separates the beneficiary and opponent while preserving the coach’s declared roles',async()=>{
+  const text='半场攻左篮，右侧红 2 给持球红 1 掩护，蓝 1 和蓝 2 换防，红 2 顺下接红 1 传球上篮，另外三人拉开。';
+  const roleSelection={handler:'o1',screener:'o2',marker:'d1',partner:'d2',direction:'left',coverage:'switch',outcome:'roll',title:'左侧挡拆换防'};
+  const result=await run('guided-role-grounding',text,model([
+    call('record_intent',intent([
+      quote('guided-role-grounding','红 2 给持球红 1 掩护','required_action',{kind:'screen',player:'o2',target:'d1'}),
+      quote('guided-role-grounding','蓝 1 和蓝 2 换防','required_action',{kind:'over',player:'d1',target:'o2'}),
+      quote('guided-role-grounding','红 2 顺下接红 1 传球上篮','required_action',{kind:'shot',player:'o2',finish:'layup'})
+    ])),
+    call('check_tactic',{mode:'create',selection:roleSelection})
+  ]));
+  assert.equal(result.status,'ready',JSON.stringify(result.issues));
+  const role=result.version.play.responsibilities[0];
+  assert.deepEqual([role.defender,role.attacker,role.partner,role.fromAttacker],['d2','o1','d1','o2']);
+  assert.deepEqual(result.version.play.frames.map(frame=>frame.ball).filter((ball,index,list)=>!index||ball!==list[index-1]),['o1','o2',null]);
+});
+
 test('a suffix change expressed through ordering replaces prior receiver and finisher, while the picked source stays exact', async () => {
   function withShot(receiver) {
     const proposal = versioned(receiver);

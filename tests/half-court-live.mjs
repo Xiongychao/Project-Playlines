@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
-import { launchBrowser } from './playwright.mjs';
+import { eventually, launchBrowser } from './playwright.mjs';
 
 const origin = new URL(process.env.PLAYLINES_URL || 'http://127.0.0.1:4463/');
 const output = resolve(process.env.PLAYLINES_QA_OUT || 'test-results/half-court/live');
@@ -55,8 +55,13 @@ async function run(scenario) {
     if (scenario.entry==='direct') {
       const frame=page.frameLocator('iframe[title="战术应用预览"]');
       await frame.locator('#ready').waitFor();
-      await frame.locator('#next').click();
-      assert.ok((await frame.locator('#clock').innerText()).startsWith('0.1'));
+      const next=frame.locator('#next');
+      await next.scrollIntoViewIfNeeded();
+      await next.click();
+      await eventually(async()=>{
+        assert.equal(Number(await frame.locator('#time').inputValue()),.1);
+        assert.ok((await frame.locator('#clock').innerText()).startsWith('0.1'));
+      });
     } else {
       await page.locator('[data-agent="board"] svg').waitFor();
       await page.locator('[data-agent-action="step-forward"]').click();
@@ -77,7 +82,7 @@ async function run(scenario) {
     const id=new URLSearchParams(page.url().split('?')[1]).get('id');
     const draft=await page.evaluate(id=>PL.getDraft(id),id);
     assert.deepEqual(draft.frames,play.frames);
-    const title=play.title+' · 本机复测';
+    const title=`本机复测 · ${scenario.coverage==='hedge'?'延误外弹':'换防顺下'}`;
     await page.locator('[data-ed="save"]').click();
     await page.locator('input[name="title"]').fill(title);
     await page.getByRole('button',{name:'保存战术',exact:true}).click();

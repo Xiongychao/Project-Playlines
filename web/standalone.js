@@ -37,6 +37,7 @@
   range.max = rangeValue(limit);
   toggle.disabled = !limit;
   if (versioned) {
+    element('ready').classList.add('portable-versioned');
     element('speed-control').hidden = false;
     for (const rate of PL.playbackSpeeds) element('speed').append(new Option(`${rate}×`, rate, rate === 1, rate === 1));
     element('speed').addEventListener('change', event => {
