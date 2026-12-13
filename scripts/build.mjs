@@ -22,7 +22,8 @@ const assets = [
   'app.js', 'court.js', 'match.js', 'editor.js', 'player.js', 'generator.js', 'agent.js', 'start.js', 'icon.svg'
 ];
 const templateNames = ['index.html', 'standalone.html', 'standalone.js', 'standalone.css', 'sw.js'];
-export const agentModuleNames = ['tactic-agent-rules.mjs', 'tactic-agent.mjs', 'tactic-agent-http.mjs'];
+export const agentModuleNames = ['tactic-agent-rules.mjs', 'agent-knowledge.mjs', 'agent-claims.mjs',
+  'agent-events.mjs', 'agent-opening.mjs', 'agent-solver.mjs', 'agent-tools.mjs', 'tactic-agent.mjs', 'tactic-agent-http.mjs'];
 export const agentCatalogFile = 'server/agent-catalog.json';
 export const builtFiles = ['index.html', ...assets, 'timeline-core.js', 'animation-rules.js', 'standalone.html', referenceFile, calibrationFile, 'sw.js'];
 

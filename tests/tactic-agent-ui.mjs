@@ -296,7 +296,7 @@ async function attachFake(context) {
   await context.addInitScript(() => {
     const fetcher = window.fetch.bind(window);
     window.fetch = async (url, options) => {
-      if (!String(url).endsWith('/api/tactic-agent') || !JSON.parse(options.body).input.startsWith('受控迟到')) return fetcher(url,options);
+      if (!String(url).endsWith('/api/tactic-agent') || !JSON.parse(options.body).input?.startsWith('受控迟到')) return fetcher(url,options);
       const { signal,...request } = options;
       signal.addEventListener('abort',() => { window.agentStaleAbort = true; },{ once:true });
       const response = await fetcher(url,request);
@@ -310,6 +310,9 @@ async function attachFake(context) {
   await context.route('**/api/tactic-agent', async route => {
     const body = route.request().postDataJSON();
     seen.push(body);
+    if (body.action === 'cancel_request') return route.fulfill({json:{
+      status:'canceled',sessionId:body.sessionId,requestId:body.requestId,stateRevision:body.stateRevision
+    }});
     const identity = { sessionId:body.sessionId, requestId:body.requestId,
       stateRevision:body.stateRevision + 1, stateToken:`test.${body.requestId}` };
     const before = copies.get(body.sessionId) || {};
@@ -335,10 +338,16 @@ async function attachFake(context) {
     if (body.input === f2) return fulfill({ status:'awaiting_coach',requirements,trace:trace(['record_intent','ask_coach']),
       question:{ id:`q-${body.requestId}`,text:'这版由 4 号还是 5 号接球？',choices:['4 号','5 号'] } });
     if (body.input.startsWith('受控失败')) return fulfill({ status:'failed',stage:'check',error:'校验阶段没有通过，保留上一版。',
+      issues:[{rule:'geometry.elevator-crossing',frameId:'f2',expected:'接球人先穿过两位队友',actual:{receiver:'o1',screeners:['o3','o5']}}],
       trace:{ ...trace(['record_intent','check_tactic','check_tactic']),repairs:1 } });
     const receiver = body.selection ? 'o3' : body.input.includes('4 号') ? 'o4' : 'o5';
     const version = { id:`v-${body.requestId}`,requestId:body.requestId,play:fixture(receiver),requirements,
       trace:trace(body.selection ? ['record_intent','read_revision','check_tactic'] : ['record_intent','search_openings','check_tactic']) };
+    if (body.input===f1) {
+      version.trace.tools = ['record_intent','search_knowledge','search_openings','create_action','simulate','inspect_court','update_action','preview','check_tactic'].map(tool);
+      version.trace.checks = [{rule:'opening.shape',frameId:'first',actual:{holder:'o1',rimDistance:7.38,
+        support:[{player:'o2',rimDistance:7.18,nearest:3.91}],duels:[{defender:'d2',attacker:'o2',distance:.97}]}}];
+    }
     if (body.selection) {
       assert.ok(before.current?.play);
       version.sourceVersionId = body.selection.versionId;
@@ -362,6 +371,13 @@ async function controlled(page, context) {
       const original = await outcome(page,'ready');
       assert.match(await part(page,'status').innerText(),/校验通过/);
       await shot('ready');
+      await hit(part(page,'basis').locator('summary'));
+      const basis = await part(page,'basis-detail').innerText();
+      for (const text of ['核对战术术语','查看场上状态','编排战术动作','调整动作','模拟跑位','预览关键时刻','开场实测','7.38 米','3.91 米','0.97 米']) assert.ok(basis.includes(text),text);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
+      await part(page,'opening-evidence').evaluate(el=>el.scrollIntoView({block:'center'}));
+      await shot('opening-evidence');
+      await hit(part(page,'basis').locator('summary'));
       const heldInput = '受控刷新：下一轮正在编排时仍可操作旧版';
       await send(page,heldInput);
       await eventually(async () => assert.ok(pending.has(seen.at(-1).requestId)));
@@ -440,6 +456,14 @@ async function controlled(page, context) {
       await page.locator('.agent-composer').evaluate(form => form.requestSubmit());
       assert.equal(seen.filter(request => request.input === obsolete.input).length,1);
       await hit(action(page,'stop'));
+      await eventually(async () => assert.equal(seen.at(-1).action,'cancel_request'));
+      const cancel = seen.at(-1);
+      assert.equal(cancel.canceledRequestId,obsolete.requestId);
+      assert.equal(cancel.sessionId,obsolete.sessionId);
+      assert.equal(cancel.stateRevision,obsolete.stateRevision);
+      assert.notEqual(cancel.requestId,obsolete.requestId);
+      assert.equal(cancel.input,undefined);
+      assert.equal((await saved(page)).current.id,revised.current.id);
       await hit(action(page,'clear-anchor'));
       await send(page,'受控新请求：保留这个结果');
       const fresh = await outcome(page,'ready',{ previousId:revised.current.id });
@@ -484,13 +508,22 @@ async function controlled(page, context) {
       assert.notEqual(retry.requestId,stopped.requestId);
       return { count,after:seen.length,version:restored.current.id,originalInput:retry.input };
     });
-    await record(page,'TA-T19','controlled-validation','retain', '校验失败显示具体环节并保留回放',async () => {
+    await record(page,'TA-T19','controlled-validation','retain', '校验失败显示具体环节并保留回放',async shot => {
       const before = (await saved(page)).current.id;
       await send(page,'受控失败：模拟两次校验不符');
       const failed = await outcome(page,'failed');
       assert.match(await part(page,'status').innerText(),/校验/);
       assert.equal(failed.current.id,before);
       assert.equal(failed.trace.tools.filter(tool => tool.name === 'check_tactic').length,2);
+      assert.doesNotMatch(await part(page,'status').innerText(),/geometry|screeners/);
+      assert.match(await part(page,'status').innerText(),/1 号.*穿出.*回放已保留/);
+      await part(page,'status').evaluate(el=>el.scrollIntoView({block:'center'}));
+      await shot('failure');
+      await hit(part(page,'diagnostics').locator(':scope > summary'));
+      assert.match(await part(page,'diagnostics').innerText(),/geometry[.]elevator-crossing/);
+      assert.match(await part(page,'diagnostics').innerText(),/screeners/);
+      await part(page,'diagnostics').evaluate(el=>el.scrollIntoView({block:'center'}));
+      await shot('diagnostics');
       await hit(action(page,'step-forward'));
       assert.equal(Number(await part(page,'range').inputValue()),.1);
       return { current:before, repairs:failed.trace.repairs, tools:failed.trace.tools };

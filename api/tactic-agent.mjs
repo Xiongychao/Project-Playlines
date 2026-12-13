@@ -31,7 +31,7 @@ export default async function handler(incoming, outgoing, { additionalOrigin, ca
     }
     const forwarded = process.env.VERCEL && String(incoming.headers['x-vercel-forwarded-for'] || '').split(',')[0];
     const address = forwarded || incoming.socket?.remoteAddress || 'local';
-    const response = await tacticAgentHttp(new Request(url, options), { environment: process.env, address, additionalOrigin, catalog });
+    const response = await tacticAgentHttp(new Request(url, options), { environment: {PLAYLINES_AGENT_HARNESS:'v3',...process.env}, address, additionalOrigin, catalog });
     if (outgoing.destroyed) return;
     outgoing.writeHead(response.status, Object.fromEntries(response.headers));
     outgoing.end(await response.text());

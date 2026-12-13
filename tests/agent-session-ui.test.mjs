@@ -102,6 +102,9 @@ test('unfinished Agent sessions restore explicitly and only a durable formal sav
     await context.route('**/api/tactic-agent', async route=>{
       const body = route.request().postDataJSON();
       incoming.push(body);
+      if (body.action === 'cancel_request') return route.fulfill({json:{
+        sessionId:body.sessionId,requestId:body.requestId,stateRevision:body.stateRevision,status:'canceled'
+      }});
       const question = body.input.startsWith('先问');
       const held = body.input === '延迟请求';
       if (held) await delayed.promise;
@@ -152,13 +155,18 @@ test('unfinished Agent sessions restore explicitly and only a durable formal sav
     const priorVersion = (await stored(page,b)).current.id;
     await requestTurn(page,'延迟请求');
     await eventually(()=>assert.equal(incoming.at(-1)?.input,'延迟请求'));
+    const stoppedRequest = incoming.at(-1);
     await resume(page,a);
+    await eventually(()=>assert.equal(incoming.at(-1)?.action,'cancel_request'));
+    assert.equal(incoming.at(-1).sessionId,b);
+    assert.equal(incoming.at(-1).canceledRequestId,stoppedRequest.requestId);
+    assert.equal(incoming.at(-1).input,undefined);
     delayed.resolve();
     assert.equal(await part(page,'input').inputValue(),'甲会话：还没发出的文字');
     await resume(page,b);
     assert.equal((await stored(page,b)).current.id,priorVersion);
     assert.equal((await stored(page,b)).pending,null);
-    assert.equal((await stored(page,b)).canceledRequestId,incoming.at(-1).requestId);
+    assert.equal((await stored(page,b)).canceledRequestId,stoppedRequest.requestId);
 
     await action(page,'edit').click();
     await page.waitForURL('**/#editor?*');

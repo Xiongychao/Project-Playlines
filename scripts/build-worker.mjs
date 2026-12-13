@@ -41,7 +41,7 @@ export default {
     }
     if (path === '/api/tactic-agent') {
       return tacticAgentHttp(request, {
-        environment, catalog: agentCatalog,
+        environment:{PLAYLINES_AGENT_HARNESS:'v3',...environment}, catalog: agentCatalog,
         address: request.headers.get('cf-connecting-ip') || 'anonymous'
       });
     }

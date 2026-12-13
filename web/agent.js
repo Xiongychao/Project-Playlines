@@ -10,9 +10,11 @@
   const requestId = () => globalThis.crypto?.randomUUID?.() || PL.newId();
   const actionNames = { screen:'掩护', dribble:'运球', pass:'传球', shot:'投篮', pullup:'急停投篮', roll:'顺下', run:'跑位', rebound:'抢篮板', pop:'外弹', baseline:'溜底线', stepback:'后撤步', defend:'防守调整' };
   const finishNames = { layup:'上篮', three:'投三分', midrange:'投中距离', dunk:'扣篮' };
-  const toolNames = { record_intent:'整理教练要求', ask_coach:'向教练提问', search_openings:'检索教学开场', read_revision:'读取版本和锚点', check_tactic:'检查战术' };
-  const stageNames = { request:'请求', intent:'理解要求', question:'澄清', clarify:'澄清', opening:'查找开场', revision:'读取版本', source:'读取版本', draft:'编排', check:'校验', model:'模型', deadline:'超时', quota:'用量', configuration:'模型配置', session:'会话' };
-  const toolStatus = { passed:'通过', failed:'失败', rejected:'已拒绝' };
+  const toolNames = { record_intent:'整理教练要求', ask_coach:'向教练提问', search_openings:'检索教学开场', read_revision:'读取版本和锚点', check_tactic:'检查战术',
+    search_knowledge:'核对战术术语', inspect_court:'查看场上状态', create_action:'编排战术动作',
+    update_action:'调整动作', simulate:'模拟跑位', preview:'预览关键时刻' };
+  const stageNames = { request:'请求', intent:'理解要求', question:'澄清', clarify:'澄清', opening:'查找开场', revision:'读取版本', source:'读取版本', draft:'编排', knowledge:'核对术语', inspect:'查看球场', plan:'编排', simulate:'模拟', preview:'预览', repair:'修稿', check:'校验', model:'模型', deadline:'超时', quota:'用量', configuration:'模型配置', session:'会话' };
+  const toolStatus = { passed:'通过', ok:'通过', failed:'失败', rejected:'已拒绝' };
   const memory = new Map();
   const sessionKey = id => sessionPrefix + id;
 
@@ -122,6 +124,67 @@
       order.length && `顺序 ${order.join(' → ')}`].filter(Boolean);
   }
 
+  function explainFailure(issue) {
+    const rule = issue?.code || issue?.rule || '';
+    const actual = issue?.actual;
+    const receiver = playerName(actual?.receiver);
+    const hints = {
+      'geometry.elevator-crossing': `未能确认${receiver}从两位掩护人之间穿出。`,
+      'geometry.elevator-actors': '实际参与关门的球员与指定的掩护人不一致。',
+      'geometry.elevator-closure': '掩护人的关门时机或间距不合适。',
+      'geometry.elevator-gate': '穿门、合拢和接球没有连成完整配合。',
+      'geometry.elevator-defense': '掩护人未能挡住追防球员。',
+      'geometry.three-point-release': '未能确认投手在三分线外出手。',
+      'geometry.layup-release': '出手位置离篮筐太远，无法完成上篮。',
+      'defense.trap_pressure': '两名防守球员没能同时包夹持球人。',
+      'constraint.opening-ball': '开场持球人和你的要求不一致。',
+      'constraint.order': '关键动作的先后顺序和你的要求不一致。',
+      'constraint.required': '回放中缺少你指定的动作。',
+      'constraint.forbidden': '回放中出现了你要求避免的动作。'
+    };
+    if (Object.hasOwn(hints,rule)) return hints[rule];
+    if (/^ball[.]/u.test(rule)) return '攻防转换时的球权没有衔接好。';
+    if (/^opening[.]/u.test(rule)) return '开场站位没有形成足够的进攻空间。';
+    return '';
+  }
+
+  function failureText(data, hasVersion) {
+    const where = stageNames[data.stage] || '生成';
+    const issue = data.issues?.[0];
+    const reason = explainFailure(issue);
+    if (!reason && !issue && data.code !== 'DRAFT_CHECK_FAILED') return [where,data.error || '本轮未完成，请重试。'].join(' · ');
+    const kept = hasVersion ? '原指令和上一版回放已保留。' : '原指令已保留。';
+    return where + ' · ' + (reason || '本次生成的战术未通过校验。') + kept + '可以直接重试。';
+  }
+
+  function diagnosticDetails(notice,trace) {
+    const issues = Array.isArray(notice?.issues) ? notice.issues : [];
+    if (!notice?.diagnostic && !issues.length) return '';
+    const value = data => data == null ? '缺少' : typeof data === 'object' ? JSON.stringify(data) : data;
+    const tools = (trace?.tools || []).map(tool => [toolNames[tool.name] || tool.name,toolStatus[tool.status] || tool.status,tool.code].filter(Boolean).join(' · '));
+    return `<details class="agent-diagnostics" data-agent="diagnostics"><summary>查看诊断详情${issues.length ? '（' + issues.length + '）' : ''}</summary>
+      ${notice.diagnostic ? `<div>${esc([notice.diagnostic.code,notice.diagnostic.error].filter(Boolean).join(' · '))}</div>` : ''}
+      ${issues.length ? `<ul>${issues.map(issue => `<li><strong>${esc([issue.rule,issue.code,issue.message,issue.frameId,
+        issue.actors?.map(playerName).join('、'),Number.isFinite(issue.timeMs) ? seconds(issue.timeMs/1000)+' 秒' : ''].filter(Boolean).join(' · '))}</strong>
+        <div>预期 ${esc(value(issue.expected))}</div><div>实际 ${esc(value(issue.actual))}</div>
+        ${issue.hint ? `<div>${esc(issue.hint)}</div>` : ''}
+        <details><summary>完整检查记录</summary><pre>${esc(JSON.stringify(issue,null,2))}</pre></details></li>`).join('')}</ul>` : ''}
+      ${tools.length ? `<h3>本轮工具记录</h3><ol>${tools.map(text=>`<li>${esc(text)}</li>`).join('')}</ol>` : ''}</details>`;
+  }
+
+  function openingEvidence(trace) {
+    const check = trace?.checks?.find(item=>item.rule === 'opening.shape' && item.actual);
+    if (!check) return '';
+    const {holder,rimDistance,support = [],duels = []} = check.actual;
+    const meters = n => Number.isFinite(n) ? n.toFixed(2) + ' 米' : '未测量';
+    const players = support.map(p=>`${playerName(p.player)}距篮筐 ${meters(p.rimDistance)}，距最近队友 ${meters(p.nearest)}`);
+    const matchups = duels.map(d=>`${playerName(d.defender)}与${playerName(d.attacker)}相距 ${meters(d.distance)}`);
+    return `<section class="agent-measurements" data-agent="opening-evidence"><h3>开场实测${check.frameId ? ' · ' + esc(check.frameId) : ''}</h3>
+      <strong>${esc(playerName(holder))}持球，距篮筐 ${meters(rimDistance)}</strong>
+      ${players.length ? `<h4>接应站位</h4><ul>${players.map(text=>`<li>${esc(text)}</li>`).join('')}</ul>` : ''}
+      ${matchups.length ? `<h4>防守对位</h4><ul>${matchups.map(text=>`<li>${esc(text)}</li>`).join('')}</ul>` : ''}</section>`;
+  }
+
   function playedOutcome(play) {
     const actions = play.frames.flatMap(frame => frame.actions || []);
     const passes = actions.filter(action => action.kind === 'pass').map(action => `${playerName(action.target)}接球`).filter(s => s !== '接球');
@@ -205,8 +268,8 @@
       part('storage').hidden = writable;
     }
 
-    function status(message, tone = 'info', retry = false, issues = []) {
-      state.notice = message ? { message, tone, retry, issues } : null;
+    function status(message, tone = 'info', retry = false, issues = [], diagnostic) {
+      state.notice = message ? { message, tone, retry, issues, diagnostic } : null;
       renderStatus();
     }
 
@@ -214,11 +277,9 @@
       const element = part('status');
       const notice = state.notice;
       element.dataset.tone = notice?.tone || 'info';
-      const issues = Array.isArray(notice?.issues) ? notice.issues : [];
-      const value = field => field == null ? '缺少' : typeof field === 'object' ? JSON.stringify(field) : field;
-      element.innerHTML = notice ? `<p>${esc(notice.message)}</p>${issues.length ? `<ul>${issues.slice(0,6).map(issue =>
-        `<li>${esc([issue.rule, issue.message, issue.frameId, issue.actors?.map(playerName).join('、'),
-          Number.isFinite(issue.timeMs) ? seconds(issue.timeMs/1000)+' 秒' : '', `预期 ${value(issue.expected)}`, `实际 ${value(issue.actual)}`].filter(Boolean).join(' · '))}</li>`).join('')}</ul>` : ''}${notice.retry ? '<div class="agent-row"><button class="btn" type="button" data-agent-action="retry">重试</button></div>' : ''}` : '';
+      element.innerHTML = notice ? `<p>${esc(notice.message)}</p>
+        ${notice.retry ? '<div class="agent-row"><button class="btn" type="button" data-agent-action="retry">重试</button></div>' : ''}
+        ${diagnosticDetails(notice,state.trace)}` : '';
       stopControl.hidden = !active || active.action === 'cancel_question';
       part('send').disabled = Boolean(active);
       part('send').textContent = active ? '处理中…' : '发送';
@@ -258,22 +319,25 @@
       const requirement = (fromTurn || !version ? state.requirements : version.requirements) || state.requirements;
       const confirmed = describeRequirements(requirement);
       const assumptions = requirement?.assumptions || [];
-      const geometry = requirement?.geometry || [];
+      const geometry = (requirement?.geometry || []).map(value => value === 'forbid_gap_then_close'
+        ? '禁止穿门后合拢' : String(value).replace(/^[od][1-5](?=往[左右]突破)/u,playerName));
+      const measured = openingEvidence(trace);
       const tools = trace?.tools || [];
       const questionId = fromTurn && state.question?.id;
       const versionId = version?.id;
       const box = part('basis');
-      box.hidden = !confirmed.length && !assumptions.length && !geometry.length && !tools.length;
+      box.hidden = !confirmed.length && !assumptions.length && !geometry.length && !tools.length && !measured;
       box.open = basisOpen;
       const list = values => `<ul>${values.map(value => `<li>${esc(value)}</li>`).join('')}</ul>`;
       part('basis-detail').innerHTML = `${confirmed.length ? `<h3>已确认要求</h3>${list(confirmed)}` : ''}
         ${assumptions.length ? `<h3>采用的假设</h3>${list(assumptions.map(item => typeof item === 'string' ? item : item.text ?? item.value))}` : ''}
         ${geometry.length ? `<h3>待逐帧核对的位置要求</h3>${list(geometry)}` : ''}
+        ${measured}
         ${tools.length ? `<h3>${fromTurn ? '本轮工具记录' : '所选版本的工具记录'}</h3><p>${esc([Number.isFinite(trace.durationMs) && `用时 ${trace.durationMs} 毫秒`, trace.repairs > 0 && `修稿 ${trace.repairs} 次`].filter(Boolean).join(' · '))}</p>
         ${questionId ? `<p>问题 <code>${esc(questionId)}</code></p>` : versionId ? `<p>版本 <code>${esc(versionId)}</code></p>` : ''}
         <ol>${tools.map(tool => `<li><strong>${esc(toolNames[tool.name] || tool.name)}</strong> <code>${esc(tool.name)}</code>
           <small>${esc([stageNames[tool.phase] || tool.phase, toolStatus[tool.status] || tool.status, Number.isFinite(tool.durationMs) && `${tool.durationMs} 毫秒`].filter(Boolean).join(' · '))}</small>
-          ${Array.isArray(tool.matches) ? `<p>${tool.matches.length ? tool.matches.map(match => esc([match.title,match.sourceVersion].filter(Boolean).join(' · '))).join('、') : '未找到匹配的教学开场'}</p>` : ''}
+          ${Array.isArray(tool.matches) ? `<p>${tool.matches.length ? tool.matches.map(match => esc([match.title || match.term || match.id,match.sourceVersion || match.source].filter(Boolean).join(' · '))).join('、') : tool.name === 'search_knowledge' ? '未找到匹配的术语' : '未找到匹配的教学开场'}</p>` : ''}
           ${tool.rules?.length ? `<p>${esc(tool.rules.join('、'))}</p>` : ''}${tool.frameId ? `<p>锚点 <code>${esc(tool.frameId)}</code></p>` : ''}
           ${tool.candidateId ? `<p>候选 <code>${esc(tool.candidateId)}</code></p>` : ''}</li>`).join('')}</ol>` : ''}`;
     }
@@ -460,8 +524,8 @@
         status('问题已取消，可以输入新指令。');
       } else {
         if ('question' in data) state.question = data.question;
-        const stage = stageNames[data.stage] || data.stage;
-        status([stage, data.error || '本轮未完成，请修改指令后重试。'].filter(Boolean).join(' · '), 'error', Boolean(request.input), data.issues);
+        const message = failureText(data,Boolean(state.current));
+        status(message,'error',Boolean(request.input),data.issues,{code:data.code,error:data.error});
       }
       if (accepted && request.action !== 'cancel_question' && state.input.trim() === request.input) state.input = '';
     }
@@ -511,6 +575,12 @@
       state.pending = null;
       state.canceledRequestId = request.requestId;
       request.controller.abort();
+      // Cancellation is an acknowledgement without a revision increase. Never commit it as a turn.
+      // Also send the canceled ID with the next turn in case this notification is lost.
+      const {sessionId,stateRevision,stateToken} = request;
+      void fetch('./api/tactic-agent',{method:'POST',headers:{'content-type':'application/json'},
+        body:JSON.stringify({sessionId,stateRevision,stateToken,requestId:requestId(),
+          action:'cancel_request',canceledRequestId:request.requestId})}).catch(()=>{});
       status('已停止本轮，输入和可播版本已保留。', 'info', Boolean(state.input.trim()));
       renderConversation();
       persist();

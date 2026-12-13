@@ -87,3 +87,13 @@
   .agent-composer textarea { font-size: 16px; }
   .agent-transport label { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
+
+.agent-diagnostics { margin-top: 8px; color: var(--muted); font-size: 14px; }
+.agent-diagnostics summary { min-height: 44px; padding: 11px 0; color: var(--forest); font-weight: 650; cursor: pointer; }
+.agent-diagnostics :is(ul, ol) { padding-inline-start: 22px; margin-block: 6px; }
+.agent-diagnostics li + li { margin-top: 8px; }
+.agent-diagnostics pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.agent-measurements { margin-block: 12px; padding: 12px; border-radius: 9px; background: var(--teal-soft); font-variant-numeric: tabular-nums; }
+.agent-measurements h3 { margin-top: 0; }
+.agent-measurements h4 { margin: 8px 0 3px; font-size: 14px; }
+.agent-measurements ul { padding-inline-start: 18px; font-size: 14px; }

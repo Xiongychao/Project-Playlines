@@ -42,8 +42,13 @@ try {
   assert.equal(build, candidate.build);
   const catalog = await prod.evaluate(() => PL.competition);
   assert.equal(catalog.mode,'release');
-  assert.equal(catalog.counts.plays,23);
-  assert.equal(catalog.counts.frames,259);
+  assert.equal(catalog.counts.plays,15);
+  assert.equal(catalog.counts.frames,170);
+  assert.equal(catalog.counts.phases,115);
+  assert.equal(catalog.counts.screens,14);
+  const historical=await prod.evaluate(()=>PL.historicalCompetition);
+  assert.equal(historical.counts.plays,23);
+  assert.equal(historical.counts.frames,259);
   await prod.screenshot({ path:join(output,'public-home.png'), fullPage:true });
   await prod.getByRole('link',{ name:/^(单次 )?AI 生成$/ }).click();
   await prod.getByRole('link',{ name:'战术 Agent',exact:true }).click();
