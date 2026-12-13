@@ -456,7 +456,7 @@
     return pct(track.at(track.length * fraction));
   };
 
-  function actionSvg(action, geometry, tokens, palette, project) {
+  function actionSvg(action, geometry, tokens, palette, project, editable = false) {
     const { kind, at, arc, path, angle: glyphAngle } = geometry;
     if (!at) return '';
     if (kind === 'screen') {
@@ -507,9 +507,12 @@
       ? '8 9' : kind === 'rebound' ? '13 5 3 5' : '';
     const style = `fill="none" stroke-linejoin="round" stroke-linecap="round" ${dash ? `stroke-dasharray="${dash}"` : ''}`;
     const thickness = kind === 'pass' ? 3.6 : 4.4;
-    return `<path d="${command}" stroke="${palette.routeHalo}" stroke-width="${thickness + 2.4}" ${style} />
+    const target = editable
+      ? `<path d="${command}" stroke="transparent" stroke-width="26" pointer-events="stroke" ${style.replace(/stroke-dasharray="[^"]*" /,'')} />`
+      : '';
+    return `${target}<path d="${command}" stroke="${palette.routeHalo}" stroke-width="${thickness + 2.4}" ${style} />
       <path d="${command}" stroke="${stroke}" stroke-width="${thickness}" ${style} />
-      <polygon points="${point(tip)} ${point(left)} ${point(right)}" fill="${stroke}" />
+      <polygon points="${point(tip)} ${point(left)} ${point(right)}" fill="${stroke}"${editable ? ' pointer-events="fill"' : ''} />
       ${kind === 'rebound' ? `<circle cx="${at[0]}" cy="${at[1]}" r="${(receiver?.radius || 3) + 6}" fill="none" stroke="${stroke}" stroke-width="2" />` : ''}
       ${action.after ? `<path d="M${action.after.map(p => point(project(p))).join('L')}" fill="none"
         stroke="${stroke}" stroke-width="3.6" stroke-dasharray="4 5" stroke-linecap="round" />` : ''}`;
@@ -645,7 +648,9 @@
           const points = at ? ` data-anchor="${meterPoint(at)}" data-action-end="${meterPoint(at)}"` : '';
           const start = path.length ? ` data-action-start="${meterPoint(path[0])}"` : '';
           const arc = control ? ` data-action-control="${meterPoint(control)}"` : '';
-          return `<g data-action-kind="${html(geometry.kind)}" data-action-team="${html(actionTeam(action))}" data-action-player="${html(action.player)}"${points}${start}${arc}${glyph ? ' visibility="hidden"' : ''}>${actionSvg(action, geometry, tokens, palette, project)}</g>`;
+          const editable = Boolean(options.editRoutes && action.independent && action.id);
+          const marker = editable ? ` data-route-annotation="${html(action.id)}"` : '';
+          return `<g data-action-kind="${html(geometry.kind)}" data-action-team="${html(actionTeam(action))}" data-action-player="${html(action.player)}"${points}${start}${arc}${marker}${glyph ? ' visibility="hidden"' : ''}>${actionSvg(action, geometry, tokens, palette, project, editable)}</g>`;
         }).join('')}
           ${routesWithGeometry.map(({ glyph }) => glyph?.svg || '').join('')}
           ${options.notes ? noteLeader(tokens, routesWithGeometry.map(({ geometry, glyph }) =>

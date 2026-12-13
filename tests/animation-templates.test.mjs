@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildActionTemplates, browserActionTemplateSource } from '../lib/animation-templates.mjs';
 import { compileActionTemplate } from '../lib/animation-template-compiler.mjs';
+import { checkTactic } from '../lib/tactic-agent-rules.mjs';
 import { animationVersion, projectCourtPoint, unprojectCourtPoint } from '../lib/timeline-core.mjs';
 import { runInNewContext } from 'node:vm';
 
@@ -56,4 +57,39 @@ test('rejects same-role duplicates, wrong possession and disconnected geometry w
   assert.equal(compileActionTemplate(template,{...defaultOptions,startFrame:first}).issues[0].code,'template.disconnected');
   assert.equal(compileActionTemplate(template,{...defaultOptions,startFrame:template.play.frames[0]}).ok,true);
   assert.equal(JSON.stringify(template),serialized);
+});
+
+test('checks possession after expanding a template and carries its stages into a locked Agent prefix',()=>{
+  const template=find('CT-09');
+  const frame=(index,id,t)=>{
+    const { title,note,ball,players }=template.play.frames.at(index);
+    return {id,t,title,note,ball,positions:Object.fromEntries(players.map(({id,x,y})=>[id,{x,y}])),actions:[]};
+  };
+  const shot={...frame(-1,'shot',3),title:'接稳后出手',ball:null,
+    actions:[{kind:'shot',player:'o2',label:'进攻 2 号出手'}]};
+  const decision=[frame(0,'open',0),frame(1,'set',1),frame(-1,'catch',2),shot];
+  const draft={mode:'create',title:'挡拆顺下',description:'接球后出手。',category:'半场进攻',tags:['顺下'],
+    ...defaultOptions,frames:decision,subactions:[{templateId:template.id,templateVersion:template.templateVersion,
+      from:1,to:template.play.frames.length-1,after:1,roles:[]}]};
+  const options={animation:true,templates,requirements:{requiredActions:[{kind:'pass',player:'o1',target:'o2'}]}};
+  const original=checkTactic(draft,options);
+  assert.ok(original.passed,JSON.stringify(original.issues));
+  const source=original.play;
+  const anchor=source.frames.find(item=>item.id==='catch');
+  assert.deepEqual(source.decisionFrameIds,['open','set','catch','shot']);
+  assert.ok(source.frames.some(item=>item.parentFrameId===anchor.id&&item.decision===false));
+  assert.equal(anchor.ballEvent.target,'o2');
+  assert.equal(checkTactic({...draft,subactions:[]},options).issues[0].rule,'ball.unexplained');
+  const broken=structuredClone(draft);
+  broken.frames[2].positions.o3.x+=1;
+  assert.equal(checkTactic(broken,options).issues[0].code,'template.boundary');
+  const continuation={...frame(-1,'dribble',3),title:'接球后运球',
+    actions:[{kind:'dribble',player:'o2',label:'进攻 2 号向侧翼运球'}]};
+  continuation.positions.o2.y+=2.6;
+  const revised=checkTactic({mode:'replace_suffix',frames:[continuation]},{animation:true,templates,source,anchor});
+  assert.ok(revised.passed,JSON.stringify(revised.issues));
+  assert.deepEqual(revised.play.frames.slice(0,-1),source.frames.slice(0,-1));
+  assert.deepEqual(revised.play.templateRefs,source.templateRefs);
+  assert.deepEqual(revised.play.decisionFrameIds,['open','set','catch','dribble']);
+  assert.equal(revised.play.frames.at(-1).ball,'o2');
 });

@@ -200,6 +200,7 @@
     let drag = null;
     let selectedDirection = restored?.selectedDirection ?? play.direction ?? 'right';
     let selectedCourt = restored?.selectedCourt ?? play.court ?? 'half';
+    let selectedRoster = restored?.selectedRoster ?? play.rosterMode ?? 'five-on-five';
     let historyStack = restored?.historyStack ?? [];
     let futureHistory = restored?.futureHistory ?? [];
     let frameScroll = restored?.frameScroll ?? 0;
@@ -240,7 +241,7 @@
     function pageSnapshot() {
       return {
         ...snapshot(),historyStack:clone(historyStack),futureHistory:clone(futureHistory),
-        draftStarted,draftChanged,draftPending,draftConflict,storedVersion,saveStatus,notice,selectedCourt,selectedDirection,
+        draftStarted,draftChanged,draftPending,draftConflict,storedVersion,saveStatus,notice,selectedCourt,selectedDirection,selectedRoster,
         frameScroll:root.querySelector('.ed-strip')?.scrollLeft ?? frameScroll,
         inspectorScroll:root.querySelector('.ed-inspector-scroll')?.scrollTop ?? inspectorScroll
       };
@@ -1279,8 +1280,12 @@
       const allLists=play.scenarios?.length?play.scenarios.map((item)=>item.frames):[play.frames];
       if (!saveForm.title.trim()) errors.title='请输入战术名称。';
       if (!saveForm.category) errors.category='请选择分类。';
-      const incomplete = allLists.some((frames)=>frames.some((frame)=>ids.some((id)=>!frame.players.some((p)=>p.id===id && p.placed!==false))));
-      const hasMotion = allLists.every((frames)=>frames.some((frame,i)=>i>0 && (frame.actions.length || frame.ball!==frames[i-1].ball || frame.players.some((p)=>distance(point(p),coordinates(frames[i-1],p.id))>0.1))));
+      const practice = isVersioned(play) && play.rosterMode==='practice';
+      const incomplete = !practice && allLists.some((frames)=>frames.some((frame)=>ids.some((id)=>!frame.players.some((p)=>p.id===id && p.placed!==false))));
+      const hasMotion = allLists.every((frames)=>frames.some((frame,i)=>i>0 && (frame.actions.length || frame.ball!==frames[i-1].ball || frame.players.some((p)=>{
+        const from=coordinates(frames[i-1],p.id);
+        return (!practice || (p.placed!==false && from)) && distance(point(p),from)>0.1;
+      }))));
       const invalidTime=allLists.some((frames)=>Object.keys(timeValues(frames,play).errors).length);
       const failedBranch=allLists.findIndex((frames)=>frames.some((frame,i)=>transitionError(frames,i) || frame.reviewNote));
       let failedFrame=-1;
@@ -1384,8 +1389,8 @@
       if (branch) branch.responsibilities=tasks;
       if (!branch || branch===play.scenarios?.[0]) play.responsibilities=tasks;
     }
-    function suggestOpening(count) {
-      const item=PL.Animation?.makeAnimationOpening(play,{strongSide:offense.slice(0,count)});
+    function suggestOpening(count, fourth='corner') {
+      const item=PL.Animation?.makeAnimationOpening(play,{strongSide:offense.slice(0,count),fourth});
       if (!item) return;
       proposal={...play,opening:item.opening,responsibilities:item.responsibilities,
         frames:[{...current(),players:item.players,ball:item.ball}]};
@@ -1560,17 +1565,20 @@
       help:'协防',recover:'回位',drop:'沉退',trap:'夹击',zone:'区域轮转'};
     function recordDefense(form) {
       const values=new FormData(form);
-      const {kind,defender,attacker,fromAttacker,partner,delay,note}=Object.fromEntries(values);
+      const {kind,defender,attacker,fromAttacker,partner,passer,weakHelp,delay,note}=Object.fromEntries(values);
       const q=timeNumber(delay)/100;
+      const rejectsPass=kind==='front' || kind==='denial';
       if (!tasks[kind] || !defender || (!attacker && kind!=='zone') || !(q>=0 && q<1) ||
-          kind==='switch' && (!fromAttacker || !partner || defender===partner || fromAttacker===attacker)) {
+          (kind==='switch' && (!fromAttacker || !partner || defender===partner || fromAttacker===attacker)) ||
+          (rejectsPass && (!passer || passer===attacker)) || (kind==='front' && (!weakHelp || defender===weakHelp))) {
         notice='请核对职责、交接双方和启动延迟。';
         render();
         return;
       }
       const task={kind,frameId:current().id,defender,attacker,trigger:note.trim()};
       if (kind==='switch') Object.assign(task,{fromAttacker,partner,afterScreen:true});
-      if ((kind==='front' || kind==='denial') && prior()?.ball !== attacker) task.passer=prior()?.ball || current().ball;
+      if (rejectsPass) task.passer=passer;
+      if (kind==='front') task.partner=weakHelp;
       if (kind==='hedge') task.afterScreen=true;
       commit(()=>{
         const frame=current();
@@ -1581,6 +1589,14 @@
         assignResponsibilities([...responsibilities().filter(item=>item.frameId!==frame.id || item.defender!==defender),task]);
       });
     }
+    const openingTasks={receive:'接应',space:'拉开牵制',clear:'清空通道',trailer:'拖后接应',advance:'前场推进'};
+    function recordOpeningRole(form) {
+      const {player,kind,reason}=Object.fromEntries(new FormData(form));
+      if (!isPlaced(player) || !openingTasks[kind] || !reason.trim()) return;
+      commit(()=>{
+        play.opening={...play.opening,roles:{...play.opening?.roles,[player]:{kind,reason:reason.trim()}}};
+      });
+    }
     function courtFor(frame, extras={}) {
       return PL.court(frame,{court:play.court,direction:play.direction,showBall:true,
         ...(isVersioned(play)&&{...play,screens:screenList(),diagramTime:frame.t}),...extras});
@@ -1589,12 +1605,15 @@
       const choosing=composer.pickPoint===key;
       return `<button type="button" class="ed-button${active(choosing)}" data-ed="pick-point:${key}" aria-pressed="${choosing}" aria-label="在画板选择${label}">${choosing?'取消选点':'在画板选点'}</button>`;
     }
+    function rosterModeField(field, mode) {
+      return `<label class="ed-field">人数模式<select data-field="${field}"><option value="five-on-five"${mode!=='practice'?' selected':''}>五对五</option><option value="practice"${mode==='practice'?' selected':''}>少人练习</option></select></label>`;
+    }
     function roster() {
       const teams=[['进攻',offense],['防守',defense]];
       const tools=[['move','选择／移动','move'],['ball','设持球','ball'],['screen','挡拆','screen'],
         ['off-ball-screen','新增无球掩护','screen'],['pass','传球与投篮','pass'],['route','路线与其他动作','route']];
       if (index) tools.push(['event','抢断与封盖','ball']);
-      return `<section class="ed-panel ed-tools" aria-label="球员与工具"><h2 class="ed-panel-label">球员${`<span class="ed-subtle">${current().players.filter((p)=>p.placed!==false).length} / 10</span>`}</h2><div class="ed-panel-body">${teams.map(([label,team])=>`<div class="ed-roster-block"><span class="ed-subtle">${label}</span><div class="ed-roster-group">${team.map((id)=>`<button type="button" class="ed-chip-player${active(selected===id)}${isPlaced(id)?'':' unplaced'}" data-ed="select:${id}" data-roster="${id}" draggable="true" aria-label="${nameOf(id)}${isPlaced(id)?'':'，未上场'}${currentBall()===id?'，持球':''}" title="${nameOf(id)}${isPlaced(id)?'':'，未上场'}">${token(id,currentBall()===id)}</button>`).join('')}</div></div>`).join('')}${current().players.some((player)=>player.placed===false) ? `<div class="ed-roster-fill">${button('套用开场站位','fill')}</div>`:''}${isVersioned(play)&&!index?`<div class="ed-roster-fill">${button('三人起手','suggest-opening:3')}${button('四人起手','suggest-opening:4')}</div>`:''}</div><div class="ed-tool-region"><h2 class="ed-panel-label">战术工具</h2><div class="ed-tool-list ed-panel-body">${tools.map(([id,label,glyph])=>`<button type="button" class="ed-tool${active(activeTool===id)}" data-ed="tool:${id}" aria-pressed="${activeTool===id}">${icon(glyph)}${label}</button>`).join('')}</div></div></section>`;
+      return `<section class="ed-panel ed-tools" aria-label="球员与工具"><h2 class="ed-panel-label">球员${`<span class="ed-subtle">${current().players.filter((p)=>p.placed!==false).length} / 10</span>`}</h2><div class="ed-panel-body">${isVersioned(play)&&draftStarted?rosterModeField('roster-mode',play.rosterMode):''}${teams.map(([label,team])=>`<div class="ed-roster-block"><span class="ed-subtle">${label}</span><div class="ed-roster-group">${team.map((id)=>`<button type="button" class="ed-chip-player${active(selected===id)}${isPlaced(id)?'':' unplaced'}" data-ed="select:${id}" data-roster="${id}" draggable="true" aria-label="${nameOf(id)}${isPlaced(id)?'':'，未上场'}${currentBall()===id?'，持球':''}" title="${nameOf(id)}${isPlaced(id)?'':'，未上场'}">${token(id,currentBall()===id)}</button>`).join('')}</div></div>`).join('')}${current().players.some((player)=>player.placed===false) ? `<div class="ed-roster-fill">${button('套用开场站位','fill')}</div>`:''}${isVersioned(play)&&!index?`<div class="ed-roster-fill">${button('三人起手','suggest-opening:3')}${button('四人起手','suggest-opening:4')}</div>`:''}</div><div class="ed-tool-region"><h2 class="ed-panel-label">战术工具</h2><div class="ed-tool-list ed-panel-body">${tools.map(([id,label,glyph])=>`<button type="button" class="ed-tool${active(activeTool===id)}" data-ed="tool:${id}" aria-pressed="${activeTool===id}">${icon(glyph)}${label}</button>`).join('')}</div></div></section>`;
     }
     function stage() {
       const frame=current();
@@ -1616,7 +1635,7 @@
       const count=frame.players.filter((p)=>p.placed!==false).length;
       const placing=!!(composer?.draw || composer?.pickPoint || screenEditor?.pick);
       const hint=composer?.pickPoint || screenEditor?.pick?'点击球场设置所选坐标。':activeTool==='ball'?'点击球员设置球权。':composer?.draw?'点击球场补画经过点，完成后在动作面板确认。':activeTool==='screen'&&pending?.type==='screen'?'点击球场候选或使用动作面板名单。':count<10?'从名单拖入球员，或选中后点击球场放置。':'拖动球员调整站位。';
-      return `<section class="ed-stage" aria-label="战术画板"><div class="ed-panel"><div class="ed-stage-head"><div class="ed-frame-current"><b class="ed-frame-index">第 ${index+1} 帧</b><span>${esc(textOf(frame))}</span></div><div class="ed-hstack">${button('半场','court:half',{active:play.court==='half'})}${button('全场','court:full',{active:play.court==='full'})}<span class="ed-split"></span>${iconButton('撤销','undo','undo',!historyStack.length)}${iconButton('重做','redo','redo',!futureHistory.length)}</div></div><div class="ed-court" data-tool="${placing?'point':activeTool}" tabindex="0" aria-label="球场。可选中球员后按 Enter 使用默认站位">${courtFor(visualFrame,{diagramTime,selected,candidates:pending?.type==='screen'?pending.options:[],editScreens:true,showAllScreens:!!screenEditor,showHiddenScreens:!!screenEditor,selectedScreen:screenEditor?.id})}</div><div class="ed-stage-foot"><span>${hint}</span>${(play.court==='full' || isVersioned(play))?`<label class="ed-direction">进攻篮筐 <select data-field="direction" aria-label="进攻篮筐"><option value="right"${play.direction!=='left'?' selected':''}>右端</option><option value="left"${play.direction==='left'?' selected':''}>左端</option></select></label>`:`<span>朝 ${play.direction==='left'?'左':'右'} 篮进攻</span>`}</div></div><div class="ed-offcourt"><div class="ed-branch-controls"><span class="ed-subtle">防守情景</span>${play.scenarios?.length?`<select aria-label="防守情景" data-field="scenario">${play.scenarios.map((item)=>`<option value="${esc(item.id)}"${item.id===scenario?' selected':''}>${esc(item.name)}</option>`).join('')}</select>`:'<span class="ed-subtle">主情景</span>'}</div>${button('新增防守情景','branch',{icon:'branch'})}${isVersioned(play)?button('插入动作','insert-template',{icon:'plus'})+button('另存个人动作','save-calibration',{disabled:!index}):''}</div></section>`;
+      return `<section class="ed-stage" aria-label="战术画板"><div class="ed-panel"><div class="ed-stage-head"><div class="ed-frame-current"><b class="ed-frame-index">第 ${index+1} 帧</b><span>${esc(textOf(frame))}</span></div><div class="ed-hstack">${button('半场','court:half',{active:play.court==='half'})}${button('全场','court:full',{active:play.court==='full'})}<span class="ed-split"></span>${iconButton('撤销','undo','undo',!historyStack.length)}${iconButton('重做','redo','redo',!futureHistory.length)}</div></div><div class="ed-court" data-tool="${placing?'point':activeTool}" tabindex="0" aria-label="球场。可选中球员后按 Enter 使用默认站位">${courtFor(visualFrame,{diagramTime,selected,candidates:pending?.type==='screen'?pending.options:[],editScreens:true,editRoutes:activeTool==='move',showAllScreens:!!screenEditor,showHiddenScreens:!!screenEditor,selectedScreen:screenEditor?.id})}</div><div class="ed-stage-foot"><span>${hint}</span>${(play.court==='full' || isVersioned(play))?`<label class="ed-direction">进攻篮筐 <select data-field="direction" aria-label="进攻篮筐"><option value="right"${play.direction!=='left'?' selected':''}>右端</option><option value="left"${play.direction==='left'?' selected':''}>左端</option></select></label>`:`<span>朝 ${play.direction==='left'?'左':'右'} 篮进攻</span>`}</div></div><div class="ed-offcourt"><div class="ed-branch-controls"><span class="ed-subtle">防守情景</span>${play.scenarios?.length?`<select aria-label="防守情景" data-field="scenario">${play.scenarios.map((item)=>`<option value="${esc(item.id)}"${item.id===scenario?' selected':''}>${esc(item.name)}</option>`).join('')}</select>`:'<span class="ed-subtle">主情景</span>'}</div>${button('新增防守情景','branch',{icon:'branch'})}${isVersioned(play)?button('插入动作','insert-template',{icon:'plus'})+button('另存个人动作','save-calibration',{disabled:!index}):''}</div></section>`;
     }
     function participant(id,role) {
       return id?`<div class="ed-participant">${token(id)}<span>${nameOf(id)}</span><small>${role}</small></div>`:'';
@@ -1725,16 +1744,27 @@
     function defensePanel() {
       if (!isVersioned(play)) return '';
       const currentTasks=responsibilities().filter(task=>task.frameId===current().id);
-      const labels=currentTasks.map(task=>`<li>${esc(tasks[task.kind] || task.kind)} · ${nameOf(task.defender)} → ${nameOf(task.attacker)} ${button('删除职责',`remove-defense:${task.defender}`)}</li>`).join('');
+      const labels=currentTasks.map(task=>`<li>${esc(tasks[task.kind] || task.kind)} · ${nameOf(task.defender)} → ${nameOf(task.attacker)}${task.passer?` · 封 ${nameOf(task.passer)} 的传球线`:''}${task.kind==='front'&&task.partner?` · ${nameOf(task.partner)} 护篮`:''} ${button('删除职责',`remove-defense:${task.defender}`)}</li>`).join('');
       return `<details class="ed-inspector-section"><summary>防守职责</summary>${labels?`<ul>${labels}</ul>`:''}<form data-edform="defense">
         <label class="ed-field">任务<select name="kind">${Object.entries(tasks).map(([id,label])=>`<option value="${id}">${label}</option>`).join('')}</select></label>
         <label class="ed-field">执行防守人<select name="defender">${playerOptions(defense.filter(isPlaced),selected?.startsWith('d')?selected:null)}</select></label>
         <label class="ed-field">负责进攻人<select name="attacker">${playerOptions(offense.filter(isPlaced),null)}</select></label>
         <label class="ed-field">原进攻对位（换防）<select name="fromAttacker">${playerOptions(offense.filter(isPlaced),null)}</select></label>
         <label class="ed-field">交接防守人（换防）<select name="partner">${playerOptions(defense.filter(isPlaced),null)}</select></label>
+        <label class="ed-field">传球人（绕前／拒接）<select name="passer">${playerOptions(offense.filter(isPlaced),rightNowBall())}</select></label>
+        <label class="ed-field">弱侧护篮（绕前）<select name="weakHelp">${playerOptions(defense.filter(isPlaced),null)}</select></label>
         <label class="ed-field">触发说明<input name="note" placeholder="例如 接稳后上夹击"></label>
         <label class="ed-field">过渡内延迟 %<input name="delay" inputmode="decimal" value="0"></label>
         <button type="submit" class="ed-button">记录职责</button></form></details>`;
+    }
+    function openingPanel() {
+      if (!isVersioned(play) || index || !ids.some(isPlaced)) return '';
+      const labels=Object.entries(play.opening?.roles || {}).map(([id,role])=>`<li>${nameOf(id)} · ${esc(openingTasks[role.kind] || role.kind)} · ${esc(role.reason)}</li>`).join('');
+      return `<details class="ed-inspector-section"><summary>开场职责</summary>${labels?`<ul>${labels}</ul>`:''}<form data-edform="opening-role">
+        <label class="ed-field">球员<select name="player" required>${playerOptions(ids.filter(isPlaced),selected)}</select></label>
+        <label class="ed-field">开场任务<select name="kind">${Object.entries(openingTasks).map(([id,label])=>`<option value="${id}">${label}</option>`).join('')}</select></label>
+        <label class="ed-field">站位依据<input name="reason" required maxlength="100" placeholder="例如 全场推进时保护后场"></label>
+        <button type="submit" class="ed-button">记录开场职责</button></form></details>`;
     }
     function rightNowBall() {
       return currentBall() || prior()?.ball;
@@ -1758,7 +1788,7 @@
       const messaging=error || (frame.reviewNote?'动作已变更，请复核作者讲解与触发说明。':'前后站位或顺序有变化，请核对动作落点。');
       const actionDetails=`<div class="ed-inspector-section"><h3>动作${review?'<span class="ed-state-tag warn">待复核</span>':hasAction?'<span class="ed-state-tag ok">已确认</span>':''}</h3>${review?`<div class="ed-notice ed-compact">${esc(messaging)}${button('已核对','review-done',{disabled:!!error})}</div>`:''}${focusCard}${confirmedActions()}${!hasAction&&!focusCard?`<p class="ed-subtle">${index?'如需描述传球、掩护或跑位，请选战术工具。':'先布置开场站位，再添加下一关键帧。'}</p>`:''}</div>`;
       const reviewActions=!!focusCard || activeTool==='screen';
-      return `<aside class="ed-panel ed-inspector" aria-label="当前关键帧详情"><h2 class="ed-panel-label">当前关键帧<span class="ed-subtle">${index+1} / ${list().length}</span></h2><div class="ed-inspector-scroll">${timeOpen?timePanel():''}${reviewActions?actionDetails+details:details+actionDetails}${screensPanel()}${defensePanel()}${validationPanel()}</div>${timeOpen?'':timePanel()}<div class="ed-inspector-section ed-preview-from">${button('从当前帧预览','preview-current',{icon:'play'})}</div></aside>`;
+      return `<aside class="ed-panel ed-inspector" aria-label="当前关键帧详情"><h2 class="ed-panel-label">当前关键帧<span class="ed-subtle">${index+1} / ${list().length}</span></h2><div class="ed-inspector-scroll">${timeOpen?timePanel():''}${reviewActions?actionDetails+details:details+actionDetails}${screensPanel()}${defensePanel()}${openingPanel()}${validationPanel()}</div>${timeOpen?'':timePanel()}<div class="ed-inspector-section ed-preview-from">${button('从当前帧预览','preview-current',{icon:'play'})}</div></aside>`;
     }
     function timeline() {
       const all=list();
@@ -1810,13 +1840,13 @@
       if (!layer) return '';
       let body='';
       if (layer==='setup') {
-        body=`<h2 id="ed-dialog-title">开始画战术</h2><p>选择场型。你可以在画板上继续调整进攻方向。</p><div class="ed-court-choice"><button type="button" data-ed="setup-court:half" class="${active(selectedCourt==='half')}" aria-pressed="${selectedCourt==='half'}">${shortCourt('half')}半场</button><button type="button" data-ed="setup-court:full" class="${active(selectedCourt==='full')}" aria-pressed="${selectedCourt==='full'}">${shortCourt('full')}全场</button></div>${isVersioned(play)?`<label class="ed-field">进攻篮筐<select data-field="setup-direction"><option value="right"${selectedDirection==='right'?' selected':''}>右端</option><option value="left"${selectedDirection==='left'?' selected':''}>左端</option></select></label>`:''}<div class="ed-modal-actions">${button('取消新建','cancel-new')}${button('开始布阵','begin',{primary:true})}</div>`;
+        body=`<h2 id="ed-dialog-title">开始画战术</h2><p>选择场型。你可以在画板上继续调整进攻方向和人数模式。</p><div class="ed-court-choice"><button type="button" data-ed="setup-court:half" class="${active(selectedCourt==='half')}" aria-pressed="${selectedCourt==='half'}">${shortCourt('half')}半场</button><button type="button" data-ed="setup-court:full" class="${active(selectedCourt==='full')}" aria-pressed="${selectedCourt==='full'}">${shortCourt('full')}全场</button></div>${isVersioned(play)?`<label class="ed-field">进攻篮筐<select data-field="setup-direction"><option value="right"${selectedDirection==='right'?' selected':''}>右端</option><option value="left"${selectedDirection==='left'?' selected':''}>左端</option></select></label>${rosterModeField('setup-roster',selectedRoster)}`:''}<div class="ed-modal-actions">${button('取消新建','cancel-new')}${button('开始布阵','begin',{primary:true})}</div>`;
       } else if (layer==='leave') {
         body=`<h2 id="ed-dialog-title">草稿未保存</h2><p>浏览器暂时无法写入草稿。保存成功后将继续前往刚才选择的页面。</p><div class="ed-modal-actions">${button('继续编辑','continue-editing')}${button('重试保存并返回','retry-leave',{primary:true})}</div>`;
       } else if (layer==='branch') {
         body=`<h2 id="ed-dialog-title">新增防守情景</h2><p>从第 ${index+1} 帧「${esc(textOf(current()))}」分岔，沿用此前的十人站位、动作与球权。</p><form data-edform="branch"><label class="ed-field">情景名称<input name="branchName" required maxlength="24" placeholder="例如 绕后后外线出手" value="${esc(branchName)}"></label>${notice?`<div class="ed-notice error">${esc(notice)}</div>`:''}<div class="ed-modal-actions">${button('取消','close-modal')}<button type="submit" class="ed-button primary">创建情景</button></div></form>`;
       } else if (layer==='opening') {
-        body=`<h2 id="ed-dialog-title">预览开场站位</h2><p>进攻侧有 ${proposal.opening.strongSide.length} 人。弱侧负责接应，防守人保持篮侧对位。</p>${PL.court(proposal.frames[0],proposal)}<div class="ed-modal-actions">${button('取消','close-modal')}${button('采用站位','confirm-opening',{primary:true})}</div>`;
+        body=`<h2 id="ed-dialog-title">预览开场站位</h2><p>进攻侧有 ${proposal.opening.strongSide.length} 人。弱侧负责接应，防守人保持篮侧对位。</p>${proposal.opening.strongSide.length===4?`<label class="ed-field">弱侧接应位置<select data-field="opening-fourth"><option value="corner"${proposal.opening.supportPosition==='corner'?' selected':''}>弱侧底角</option><option value="wing"${proposal.opening.supportPosition==='wing'?' selected':''}>弱侧 45°</option></select></label>`:''}${PL.court(proposal.frames[0],proposal)}<div class="ed-modal-actions">${button('取消','close-modal')}${button('采用站位','confirm-opening',{primary:true})}</div>`;
       } else if (layer==='template') {
         body=templateDialog();
       } else if (layer==='calibration') {
@@ -2008,6 +2038,7 @@
           draftChanged=draftPending=true;
           play.court=selectedCourt;
           play.direction=selectedDirection;
+          if (isVersioned(play)) play.rosterMode=selectedRoster;
           modal='';
           persist();
           render();
@@ -2162,6 +2193,11 @@
           render();
           break;
         case 'setup-direction': selectedDirection=value; break;
+        case 'setup-roster': selectedRoster=value; break;
+        case 'roster-mode':
+          commit(()=>{ play.rosterMode=value; });
+          break;
+        case 'opening-fourth': suggestOpening(4,value); break;
         case 'direction': setCourt(play.court,value); break;
         case 'scenario': switchScenario(value); break;
         case 'set-ball': setBall(value||null); break;
@@ -2232,7 +2268,7 @@
       });
       if (isVersioned(play) && !composer?.preview) {
         const board=root.querySelector('.ed-court');
-        if (board) board.innerHTML=courtFor(current(),{diagramTime:times[index],selected,editScreens:true});
+        if (board) board.innerHTML=courtFor(current(),{diagramTime:times[index],selected,editScreens:true,editRoutes:activeTool==='move'});
       }
     }
     function input(event) {
@@ -2338,10 +2374,19 @@
         save();
       } else if (form.dataset.edform==='branch') createBranch(String(values.get('branchName')||''));
       else if (form.dataset.edform==='defense') recordDefense(form);
+      else if (form.dataset.edform==='opening-role') recordOpeningRole(form);
     }
     function reservePlayerDrag(event) {
       // SVG hit targets can otherwise yield vertical drags to the surrounding scroll gesture.
-      if (activeTool==='move' && event.cancelable && event.target.closest(`${draggableMarker},[data-screen-id]`)) event.preventDefault();
+      if (activeTool==='move' && event.cancelable && event.target.closest(`${draggableMarker},[data-screen-id],[data-route-annotation]`)) event.preventDefault();
+    }
+    function translatedAnnotation(action, distance) {
+      const points=[...action.points,...[action.control,action.at].filter(Array.isArray)];
+      const offset=distance.map((value,axis)=>Math.max(-4-Math.min(...points.map(point=>point[axis])),
+        Math.min(104-Math.max(...points.map(point=>point[axis])),value)));
+      const shifted=point=>point.map((value,axis)=>value+offset[axis]);
+      return {...action,points:action.points.map(shifted),
+        ...(action.control&&{control:shifted(action.control)}),...(action.at&&{at:shifted(action.at)})};
     }
     function pointerDown(event) {
       const court=event.target.closest('.ed-court');
@@ -2349,9 +2394,11 @@
       const marker=event.target.closest(draggableMarker);
       const id=marker?.dataset.player || marker?.dataset.inboundAnchor;
       const screen=event.target.closest('[data-screen-id]')?.getAttribute('data-screen-id');
+      const annotationId=event.target.closest('[data-route-annotation]')?.getAttribute('data-route-annotation');
+      const annotation=current().annotations?.find(item=>item.id===annotationId);
       const pickedScreen=screenList().find(item=>item.id===screen);
-      const origin=pickedScreen && !id?PL.unprojectCourtPoint(pickedScreen.center,play.court):coordinates(current(),id);
-      drag={id,screen,origin,x:event.clientX,y:event.clientY,court,
+      const origin=pickedScreen && !id?PL.unprojectCourtPoint(pickedScreen.center,play.court):annotation?.points?.[0] || coordinates(current(),id);
+      drag={id,screen,annotation,origin,x:event.clientX,y:event.clientY,court,
         pointer:event.pointerId,moved:false,start:stagePoint(event)};
       court.setPointerCapture(event.pointerId);
     }
@@ -2361,13 +2408,19 @@
         limitPoint(location.map((value,i)=>gesture.origin[i]+value-gesture.start[i]));
     }
     function pointerMove(event) {
-      if (!drag || drag.pointer!==event.pointerId || (!drag.id && !drag.screen) || activeTool!=='move' || screenEditor?.pick) return;
+      if (!drag || drag.pointer!==event.pointerId || (!drag.id && !drag.screen && !drag.annotation) || activeTool!=='move' || screenEditor?.pick) return;
       if (Math.hypot(event.clientX-drag.x,event.clientY-drag.y)<4&&!drag.moved) return;
       const location=dragPosition(event,drag);
       if (!location) return;
       drag.moved=true;
       drag.court.classList.add('dragging');
       const frame=current();
+      if (drag.annotation) {
+        const shift=location.map((value,axis)=>value-drag.origin[axis]);
+        const annotations=frame.annotations.map(item=>item.id===drag.annotation.id?translatedAnnotation(item,shift):item);
+        drag.court.innerHTML=courtFor({...frame,annotations},{selected,editScreens:true,editRoutes:true});
+        return;
+      }
       if (drag.screen && !drag.id) {
         const screens=screenList().map(item=>item.id===drag.screen?{...item,center:PL.projectCourtPoint(location,play.court)}:item);
         drag.court.innerHTML=courtFor(frame,{screens,selectedScreen:drag.screen,showAllScreens:true,showHiddenScreens:true});
@@ -2386,7 +2439,11 @@
       }
       const location=previous.moved?dragPosition(event,previous):stagePoint(event,true);
       if (previous.moved) {
-        if (location && previous.screen && !previous.id) {
+        if (location && previous.annotation) {
+          const shift=location.map((value,axis)=>value-previous.origin[axis]);
+          commit(()=>{current().annotations=current().annotations.map(item=>item.id===previous.annotation.id?
+            translatedAnnotation(item,shift):item);});
+        } else if (location && previous.screen && !previous.id) {
           commit(()=>updateScreens(screenList().map(item=>item.id===previous.screen?
             adjustedGeometry(item,PL.projectCourtPoint(location,play.court),item.tangent):item)));
         } else if (location) movePlayer(previous.id,location);
@@ -2401,6 +2458,12 @@
         composer.waypoints.push(limitPoint(location));
         composer.preview=true;
         render();
+      } else if (previous.annotation) {
+        const slot=current().annotations.findIndex(item=>item.id===previous.annotation.id);
+        if (slot>=0) {
+          initComposer(previous.annotation.kind,`annotation.${slot}`);
+          render();
+        }
       } else if (previous.screen && isVersioned(play)) {
         beginScreenEdit(previous.screen);
       } else if (previous.id) {
