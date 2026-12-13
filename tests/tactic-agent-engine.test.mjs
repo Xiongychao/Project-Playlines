@@ -470,6 +470,8 @@ test('guided switch separates the beneficiary and opponent while preserving the 
     call('record_intent',intent([
       quote('guided-role-grounding','红 2 给持球红 1 掩护','required_action',{kind:'screen',player:'o2',target:'d1'}),
       quote('guided-role-grounding','蓝 1 和蓝 2 换防','required_action',{kind:'over',player:'d1',target:'o2'}),
+      quote('guided-role-grounding','蓝 1 和蓝 2 换防','required_action',{kind:'defend',player:'d1',target:'o2'}),
+      quote('guided-role-grounding','蓝 1 和蓝 2 换防','required_action',{kind:'defend',player:'d2',target:'o1'}),
       quote('guided-role-grounding','红 2 顺下接红 1 传球上篮','required_action',{kind:'shot',player:'o2',finish:'layup'})
     ])),
     call('check_tactic',{mode:'create',selection:roleSelection})
