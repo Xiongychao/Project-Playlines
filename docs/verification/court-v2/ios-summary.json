@@ -1,0 +1,308 @@
+{
+  "court-f1-full-left": {
+    "settings": {
+      "branch": "alternate",
+      "filter": "defense",
+      "mode": "time",
+      "speed": "1.5",
+      "step": "0.1"
+    },
+    "paused": [
+      {
+        "t": 2.4,
+        "p": true,
+        "playing": false
+      },
+      {
+        "t": 2.4,
+        "p": false,
+        "playing": false
+      },
+      {
+        "t": 2.5,
+        "p": false,
+        "playing": false
+      },
+      {
+        "t": 2.5,
+        "p": true,
+        "playing": false
+      },
+      {
+        "t": 2.5,
+        "p": true,
+        "playing": false
+      },
+      {
+        "t": 2.6,
+        "p": true,
+        "playing": false
+      }
+    ],
+    "active": [
+      {
+        "t": 2.8,
+        "p": true,
+        "playing": true
+      },
+      {
+        "t": 3.1,
+        "p": false,
+        "playing": true
+      },
+      {
+        "t": 4.951,
+        "p": true,
+        "playing": true
+      },
+      {
+        "t": 7.726,
+        "p": true,
+        "playing": false
+      },
+      {
+        "t": 7.997,
+        "p": true,
+        "playing": true
+      }
+    ],
+    "rate": 1.5063025210084033,
+    "activeElapsed": 1.428,
+    "activeIncrement": 2.151,
+    "portrait": {
+      "viewport": [
+        402,
+        714,
+        402,
+        714
+      ],
+      "field": [
+        309.6451699874731,
+        165.88134106471776
+      ],
+      "court": [
+        13,
+        116,
+        376,
+        212.328125
+      ],
+      "exit": [
+        297.390625,
+        12,
+        92.609375,
+        44
+      ],
+      "next": [
+        263.328125,
+        413.46875,
+        116.671875,
+        44
+      ],
+      "slider": [
+        22,
+        362.46875,
+        358,
+        44
+      ]
+    },
+    "landscape": {
+      "viewport": [
+        750,
+        292,
+        750,
+        292
+      ],
+      "field": [
+        242.08332371380635,
+        129.68749484668197
+      ],
+      "court": [
+        13,
+        105,
+        485.09375,
+        166
+      ],
+      "exit": [
+        637.390625,
+        12,
+        100.609375,
+        44
+      ],
+      "next": [
+        657.03125,
+        149.140625,
+        69.96875,
+        44
+      ],
+      "slider": [
+        509.09375,
+        98.140625,
+        217.90625,
+        44
+      ]
+    },
+    "trustedTaps": [
+      "present",
+      "next-step",
+      "present",
+      "next-step",
+      "present",
+      "play",
+      "play"
+    ],
+    "scriptedPauseTaps": 2
+  },
+  "court-f1-half-right": {
+    "settings": {
+      "branch": "alternate",
+      "filter": "defense",
+      "mode": "time",
+      "speed": "1.5",
+      "step": "0.1"
+    },
+    "paused": [
+      {
+        "t": 2.4,
+        "p": true,
+        "playing": false
+      },
+      {
+        "t": 2.4,
+        "p": false,
+        "playing": false
+      },
+      {
+        "t": 2.5,
+        "p": false,
+        "playing": false
+      },
+      {
+        "t": 2.5,
+        "p": true,
+        "playing": false
+      },
+      {
+        "t": 2.5,
+        "p": true,
+        "playing": false
+      },
+      {
+        "t": 2.6,
+        "p": true,
+        "playing": false
+      }
+    ],
+    "active": [
+      {
+        "t": 2.6,
+        "p": true,
+        "playing": true
+      },
+      {
+        "t": 3.224,
+        "p": false,
+        "playing": true
+      },
+      {
+        "t": 5.05,
+        "p": true,
+        "playing": true
+      },
+      {
+        "t": 7.825,
+        "p": true,
+        "playing": false
+      },
+      {
+        "t": 7.919,
+        "p": true,
+        "playing": true
+      }
+    ],
+    "rate": 1.5012254901960784,
+    "activeElapsed": 1.632,
+    "activeIncrement": 2.4499999999999997,
+    "portrait": {
+      "viewport": [
+        402,
+        714,
+        402,
+        714
+      ],
+      "field": [
+        299.0836469696503,
+        320.44676461033964
+      ],
+      "court": [
+        13,
+        116,
+        376,
+        410.171875
+      ],
+      "exit": [
+        297.390625,
+        12,
+        92.609375,
+        44
+      ],
+      "next": [
+        263.328125,
+        611.3125,
+        116.671875,
+        44
+      ],
+      "slider": [
+        22,
+        560.3125,
+        358,
+        44
+      ]
+    },
+    "landscape": {
+      "viewport": [
+        750,
+        292,
+        750,
+        292
+      ],
+      "field": [
+        121.04166185690318,
+        129.68749484668197
+      ],
+      "court": [
+        13,
+        105,
+        485.09375,
+        166
+      ],
+      "exit": [
+        637.390625,
+        12,
+        100.609375,
+        44
+      ],
+      "next": [
+        657.03125,
+        149.140625,
+        69.96875,
+        44
+      ],
+      "slider": [
+        509.09375,
+        98.140625,
+        217.90625,
+        44
+      ]
+    },
+    "trustedTaps": [
+      "present",
+      "next-step",
+      "present",
+      "next-step",
+      "present",
+      "play",
+      "play"
+    ],
+    "scriptedPauseTaps": 2
+  }
+}

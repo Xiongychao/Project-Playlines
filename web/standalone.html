@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src __SCRIPT_HASH__; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+  <title>Playlines 战术回放</title>
+  <style>/* PLAYER_STYLES */</style>
+</head>
+<body>
+  <main>
+    <header><span id="source"></span><h1 id="title">Playlines 战术回放</h1><p id="description"></p></header>
+    <section id="ready" hidden aria-label="战术回放">
+      <div class="portable-court" id="court"></div>
+      <div class="transport">
+        <button type="button" id="toggle">播放</button>
+        <button type="button" id="prev" aria-label="后退 0.1 秒">−0.1 s</button>
+        <button type="button" id="next" aria-label="前进 0.1 秒">+0.1 s</button>
+        <label class="slider"><span>回放进度</span><input id="time" type="range" min="0" max="0" step="0.001" value="0"></label>
+        <output id="clock" for="time"></output>
+        <label id="speed-control" hidden>倍速 <select id="speed" aria-label="回放倍速"></select></label>
+      </div>
+      <div id="frames" class="frame-tabs" aria-label="关键帧"></div>
+      <aside class="current"><strong id="frame-title"></strong><span id="possession"></span><p id="frame-note"></p></aside>
+    </section>
+  </main>
+  <script id="play-data" type="application/json">__PLAYLINES_PAYLOAD__</script>
+  <script>/* PLAYER_SCRIPT */</script>
+</body>
+</html>

@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src __HASH__; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>__TITLE__ · Playlines</title>
+<style>
+:root{color-scheme:light;--ink:#202b27;--muted:#505e55;--paper:#f8f6f0;--line:#d9ddd3;--green:#175b4c;--light:#eaf1ea;--white:#fffefa}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.6 system-ui,"PingFang SC",sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}button,select,textarea{border:1px solid #aab6aa;background:var(--white);border-radius:8px}
+button,select{min-height:42px;padding:6px 11px}button{cursor:pointer}button:disabled{opacity:.44;cursor:default}button:hover:not(:disabled){background:var(--light)}
+:focus-visible{outline:3px solid #9b4c24;outline-offset:2px}a{color:#185e50;text-underline-offset:3px}
+header,main{max-width:1280px;margin:auto;padding-inline:clamp(14px,4vw,54px)}header{padding-block:30px 20px}
+header p{max-width:78ch;color:var(--muted);margin:8px 0}header a{font-size:.94rem}.brand{display:block;color:var(--green);font-weight:760;letter-spacing:.06em}
+h1,h2,h3{margin:0;line-height:1.25}h1{font-size:clamp(26px,4vw,46px);letter-spacing:-.04em}h2{font-size:clamp(20px,2.3vw,30px)}h3{font-size:16px}
+nav{display:flex;flex-wrap:wrap;gap:8px;margin-block:16px 0}nav a{padding:5px 12px;border:1px solid var(--line);border-radius:18px;text-decoration:none}
+.work{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(280px,1fr);gap:18px;align-items:start}
+.stage,.info{min-width:0;background:var(--white);border:1px solid var(--line);border-radius:16px;padding:clamp(10px,2.2vw,20px)}
+.stage-top,.toolbar,.frames,.select-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.stage-top{justify-content:space-between;color:var(--muted);margin-bottom:6px}
+#court{width:min(100%,390px);margin:auto;aspect-ratio:17.6/19.2}#court:has(svg[data-court-type="full"]){width:min(100%,540px)}#court svg{display:block;width:100%;height:100%}
+#seek{display:block;width:100%;accent-color:var(--green);margin:12px 0 8px} .toolbar{justify-content:space-between}
+.controls{display:flex;gap:5px;flex-wrap:wrap}.frames{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+.frames button[aria-pressed="true"],#toggle.playing{background:var(--green);color:white;border-color:var(--green)}
+#phases{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
+#phases button{min-height:36px;font-size:.88rem}
+#phases button[aria-pressed="true"]{background:var(--green);border-color:var(--green);color:white}
+#stamp{font-variant-numeric:tabular-nums}#state{color:var(--green);font-weight:700}
+#source{display:block;font-size:.85rem;color:var(--muted);margin:5px 0 14px;overflow-wrap:anywhere}
+#check,#note,#refs{margin:8px 0}.section-label{font-size:.82rem;color:var(--green);font-weight:760;display:block;margin-top:16px}
+#review-box{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}textarea{display:block;width:100%;min-height:76px;padding:7px;margin:8px 0}
+details{margin:20px 0 36px}summary{font-weight:700;cursor:pointer}.select-row{margin-block:14px}#entry{flex:1;min-width:0;width:100%}
+#catalog{padding-block:9px 28px}.category{margin-top:28px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:10px;margin-top:9px}
+.tile{display:block;border:1px solid var(--line);background:var(--white);border-radius:12px;padding:12px;text-decoration:none;color:var(--ink)}
+.tile:hover{border-color:var(--green)}.tile[aria-current="true"]{border:2px solid var(--green);padding:11px;background:var(--light)}
+.tile strong{display:block}.tile small{color:var(--muted)}.tile svg{display:block;width:min(100%,128px);height:auto;margin:0 auto 7px}
+#scope,#sources{font-size:.9rem} #sources li{margin:3px 0}.hint{color:var(--muted);font-size:.88rem}
+#reference-frames{margin:12px 0 0}#reference-frames .grid{grid-template-columns:repeat(auto-fit,minmax(115px,1fr))}
+#reference-frames button{text-align:left;padding:6px}#reference-frames svg{display:block;width:100%;height:auto}
+[hidden]{display:none!important}
+@media(max-width:760px){.work{grid-template-columns:1fr}.info{padding:15px}header{padding-top:17px}.frames button{min-height:38px}.stage-top{font-size:.88rem}}
+@media(orientation:landscape) and (max-height:500px){
+  #phases{flex-wrap:nowrap;overflow-x:auto;padding-block:3px}#phases button{flex:none}
+  .work{grid-template-columns:1fr}
+  .stage{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.18fr);grid-template-areas:"court readout" "court time" "court buttons" "court frames";gap:4px 14px}
+  #court{grid-area:court;width:min(100%,calc(87svh - 104px))}
+  #court:has(svg[data-court-type="full"]){width:min(100%,calc(140svh - 165px))}
+  .stage-top{grid-area:readout;margin:0}#seek{grid-area:time;margin:4px 0}.toolbar{grid-area:buttons}.frames{grid-area:frames;margin-top:4px}
+}
+@media print{body{background:white}.work,nav,.select-row,#scope{display:none}#catalog{display:block}.tile{break-inside:avoid}.grid{grid-template-columns:repeat(3,1fr)}}
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">Playlines 教学库</span>
+  <h1>__TITLE__</h1>
+  <p id="intro"></p>
+  <nav id="modes" aria-label="内容分类"></nav>
+</header>
+<main>
+  <section id="viewer" aria-label="动画播放器">
+    <div class="select-row"><label for="entry">选择一条</label><select id="entry"></select><a href="#catalog" id="index-link">查看目录</a></div>
+    <div id="phases" role="group" aria-label="子动作" hidden></div>
+    <div class="work">
+      <div class="stage">
+        <div class="stage-top"><span id="orientation"></span><span id="state"></span></div>
+        <div id="court"></div>
+        <input id="seek" type="range" min="0" step=".001" value="0" aria-label="动画进度">
+        <div class="toolbar">
+          <div class="controls">
+            <button id="toggle" type="button">播放</button>
+            <button id="prev" type="button" aria-label="后退 0.1 秒">−0.1 s</button>
+            <button id="next" type="button" aria-label="前进 0.1 秒">+0.1 s</button>
+            <select id="speed" aria-label="播放倍速"><option value="0.2">0.2×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.2">1.2×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+            <label id="route-label"><input id="both" type="checkbox"> 双方路线</label>
+            <label id="focus-label" hidden><input id="all-players" type="checkbox"> 看全队</label>
+          </div>
+          <output id="stamp"></output>
+        </div>
+        <div class="frames" id="frames" aria-label="关键帧"></div>
+      </div>
+      <aside class="info" aria-label="复核说明">
+        <h2 id="heading"></h2>
+        <span id="source"></span>
+        <strong id="frame-title"></strong>
+        <p id="note"></p>
+        <span class="section-label">如何判定</span>
+        <p id="check"></p>
+        <p id="refs"></p>
+        <p class="hint" id="role-legend">橙色进攻，绿色防守，金色外圈表示持球。</p>
+        <details id="reference-frames" hidden>
+          <summary>各子动作关键帧图</summary>
+          <div id="still-grid" class="grid"></div>
+          <button type="button" id="download-still">下载当前关键帧图</button>
+        </details>
+        <div id="review-box" hidden>
+          <label for="verdict">你的复核结论</label>
+          <select id="verdict"><option value="">待复核</option><option>通过</option><option>动作需要修改</option><option>需要补证</option></select>
+          <label class="section-label" for="review-note">复核备注</label>
+          <textarea id="review-note" placeholder="可记下时间点、球员和需要调整的动作"></textarea>
+          <button type="button" id="export-review">导出评审记录</button> <span id="review-save" class="hint" aria-live="polite"></span>
+          <button type="button" id="export-prior-review" hidden>导出旧版评审记录</button>
+        </div>
+      </aside>
+    </div>
+  </section>
+  <div id="scope"></div>
+  <section id="catalog" aria-label="动作目录"></section>
+  <details id="sources"><summary>标准定义与资料出处</summary><ul id="source-list"></ul></details>
+</main>
+<script id="payload" type="application/json">__DATA__</script>
+<script>__PROGRAM__</script>
+</body>
+</html>

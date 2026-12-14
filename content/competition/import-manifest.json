@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "competition-v1-reviewed-23",
+  "caseIds": [
+    "cba-post-double",
+    "cba-two-three-zone",
+    "nba-spurs-horns-backdoor",
+    "nba-spurs-transition-give-back-three",
+    "fiba-serbia-box-one-reversal",
+    "fiba-belgium-corner-reversal",
+    "wnba-inbound-lane-jump",
+    "cba-full-court-press",
+    "fiba-france-hedge-recover-block",
+    "nba-warriors-drive-kick-extra-pass",
+    "nba-warriors-high-post-split",
+    "nba-spurs-roll-skip-corner",
+    "nba-suns-spain-roll",
+    "nba-nuggets-dho-pullup",
+    "wnba-baseline-return-corner",
+    "wnba-decoy-stagger-back-screen",
+    "cba-baseline-lob",
+    "cba-ucla-sideline",
+    "fiba-serbia-gortat-screen",
+    "nba-raptors-box-and-one",
+    "nba-lakers-scram-switch",
+    "wnba-matchup-zone-elbow",
+    "wnba-hedge-low-help"
+  ]
+}

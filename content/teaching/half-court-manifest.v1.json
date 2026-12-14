@@ -1,0 +1,351 @@
+{
+  "schemaVersion": 1,
+  "id": "half-court-v1",
+  "baselineSha256": "8f2003f72f7d2e7e079779cdd1ce0d90c4cd7928257893b995ef844852f60483",
+  "presets": {
+    "roll": "hc-v1-ar-01",
+    "defense": "hc-v1-wnba-hedge-low-help"
+  },
+  "lessons": [
+    {
+      "id": "hc-v1-nba-spurs-horns-backdoor",
+      "number": "O-01",
+      "sourceKey": "nba-spurs-horns-backdoor",
+      "version": "half-court-v1",
+      "status": "approved",
+      "side": "offense",
+      "order": 1,
+      "contentSha256": "d5debb03fcbd9a57f1ec4c0a012f6f23e4d3d40c50be3c1761172001c3e1ee75",
+      "category": "半场进攻",
+      "family": "牛角",
+      "tags": [
+        "后门反跑",
+        "假掩护",
+        "Horns",
+        "GDP",
+        "Spurs"
+      ],
+      "related": "hc-v1-horns",
+      "relatedTitle": "对照基础牛角",
+      "screenBeneficiaries": []
+    },
+    {
+      "id": "hc-v1-nba-suns-spain-roll",
+      "number": "O-02",
+      "sourceKey": "nba-suns-spain-roll",
+      "version": "half-court-v1",
+      "status": "approved",
+      "side": "offense",
+      "order": 2,
+      "contentSha256": "12bf1aef3fbdc685a9b30a3ba5578e8233b589932a49e9b606cac46fce261c88",
+      "category": "挡拆",
+      "family": "挡拆",
+      "tags": [
+        "西班牙挡拆",
+        "Spain Pick and Roll",
+        "背掩护",
+        "顺下",
+        "Suns"
+      ],
+      "related": "hc-v1-wnba-hedge-low-help",
+      "relatedTitle": "对照延误与协防",
+      "screenBeneficiaries": [
+        "o1",
+        "o5"
+      ]
+    },
+    {
+      "id": "hc-v1-nba-nuggets-hammer",
+      "number": "O-03",
+      "sourceKey": "nba-nuggets-hammer",
+      "version": "half-court-v1",
+      "status": "approved",
+      "side": "offense",
+      "order": 3,
+      "contentSha256": "1f130ba71346d7c4e6c0bccb642db031a7a5c0dbb4c360a838eec632d6c00a5a",
+      "category": "半场进攻",
+      "family": "锤子战术",
+      "tags": [
+        "Hammer",
+        "背掩护",
+        "底角接球",
+        "Nuggets"
+      ],
+      "related": "hc-v1-wnba-baseline-return-corner",
+      "relatedTitle": "对照两种底角接球",
+      "screenBeneficiaries": [
+        "o5",
+        "o2"
+      ]
+    },
+    {
+      "id": "hc-v1-cba-ucla-sideline",
+      "number": "O-04",
+      "sourceKey": "cba-ucla-sideline",
+      "version": "half-court-v1",
+      "status": "approved",
+      "side": "offense",
+      "order": 4,
+      "contentSha256": "8d030f59ba91dfaa5cb07e5e25a84342e0ead95dd4ac975ffe53e54215c9b940",
+      "category": "边线球与底线球",
+      "family": "边线球",
+      "tags": [
+        "UCLA",
+        "界外球",
+        "手递手",
+        "挡拆"
+      ],
+      "related": "hc-v1-wnba-baseline-return-corner",
+      "relatedTitle": "对照底线发球",
+      "screenBeneficiaries": [
+        "o3",
+        "o1"
+      ]
+    },
+    {
+      "id": "hc-v1-nba-warriors-high-post-split",
+      "number": "O-05",
+      "sourceKey": "nba-warriors-high-post-split",
+      "version": "half-court-v1",
+      "status": "approved",
+      "side": "offense",
+      "order": 5,
+      "contentSha256": "b37a26086abfa6fc2db3d0b28d15e9d7315b808c81ae0b20625091617f98d598",
+      "category": "半场进攻",
+      "family": "高位分切",
+      "tags": [
+        "Split",
+        "策应",
+        "反跑",
+        "Warriors"
+      ],
+      "related": "hc-v1-nba-spurs-horns-backdoor",
+      "relatedTitle": "对照两种后门反跑",
+      "screenBeneficiaries": []
+    },
+    {
+      "id": "hc-v1-fiba-serbia-gortat-screen",
+      "number": "O-06",
+      "sourceKey": "fiba-serbia-gortat-screen",
+      "version": "half-court-v1",
+      "status": "approved",
+      "side": "offense",
+      "order": 6,
+      "contentSha256": "28e0c84936ad83dd8d6123299c3de6dce0561a80d4a4b55c2cb9c1165b889f8b",
+      "category": "挡拆",
+      "family": "挡拆",
+      "tags": [
+        "Gortat Screen",
+        "二次掩护",
+        "顺下",
+        "塞尔维亚"
+      ],
+      "related": "hc-v1-nba-suns-spain-roll",
+      "relatedTitle": "对照两次掩护的对象",
+      "screenBeneficiaries": [
+        "o1",
+        "o1"
+      ]
+    },
+    {
+      "id": "hc-v1-wnba-baseline-return-corner",
+      "number": "O-07",
+      "sourceKey": "wnba-baseline-return-corner",
+      "version": "half-court-v1",
+      "status": "approved",
+      "side": "offense",
+      "order": 7,
+      "contentSha256": "27b9c6960639c8c90feb652c501d9bc339040511f5f3e319a7de96ef33293fa0",
+      "category": "边线球与底线球",
+      "family": "底线球",
+      "tags": [
+        "界外球",
+        "底角接球",
+        "四传",
+        "Mystics"
+      ],
+      "related": "hc-v1-cba-ucla-sideline",
+      "relatedTitle": "对照边线发球",
+      "screenBeneficiaries": []
+    },
+    {
+      "id": "hc-v1-horns",
+      "number": "O-08",
+      "sourceKey": "Horns",
+      "version": "half-court-v1",
+      "status": "approved",
+      "side": "offense",
+      "order": 8,
+      "contentSha256": "e03e783fffa3cba8652d51dff165a699ba0b12d95af8bdd2054d2cdfe56927b2",
+      "category": "半场进攻",
+      "family": "牛角",
+      "tags": [
+        "Horns",
+        "高低位",
+        "双肘"
+      ],
+      "related": "hc-v1-nba-spurs-horns-backdoor",
+      "relatedTitle": "对照马刺牛角",
+      "screenBeneficiaries": [
+        "o1"
+      ]
+    },
+    {
+      "id": "hc-v1-ar-01",
+      "number": "O-09",
+      "sourceKey": "AR-01",
+      "version": "half-court-v1",
+      "status": "approved",
+      "side": "offense",
+      "order": 9,
+      "contentSha256": "93dc99a8c5ccc6e841b8cd55853ed107e5c4d1983695922296c4cf32dbb0cc58",
+      "category": "挡拆",
+      "family": "挡拆",
+      "tags": [
+        "顺下",
+        "高位挡拆",
+        "Pick and Roll",
+        "PnR"
+      ],
+      "related": "hc-v1-ct-11",
+      "relatedTitle": "对照挡拆外弹",
+      "screenBeneficiaries": [
+        "o1"
+      ]
+    },
+    {
+      "id": "hc-v1-ct-11",
+      "number": "O-10",
+      "sourceKey": "CT-11",
+      "version": "half-court-v1",
+      "status": "approved",
+      "side": "offense",
+      "order": 10,
+      "contentSha256": "90c40e17299cd69b441005ebb476269977878f2f70a9d75246f9ea3dbadb5f0a",
+      "category": "挡拆",
+      "family": "挡拆",
+      "tags": [
+        "外弹",
+        "高位挡拆",
+        "Pick and Pop",
+        "PnP"
+      ],
+      "related": "hc-v1-ar-01",
+      "relatedTitle": "对照挡拆顺下",
+      "screenBeneficiaries": [
+        "o1"
+      ]
+    },
+    {
+      "id": "hc-v1-nba-raptors-box-and-one",
+      "number": "D-01",
+      "sourceKey": "nba-raptors-box-and-one",
+      "version": "half-court-v1",
+      "status": "approved",
+      "side": "defense",
+      "order": 11,
+      "contentSha256": "8758ac94a85f15b3383173dedbc50ae5a7b0d59d90bd8cf34a1aca83b47db467",
+      "category": "区域防守",
+      "family": "一盯四联",
+      "tags": [
+        "Box and One",
+        "专盯",
+        "区域轮转",
+        "Raptors"
+      ],
+      "related": "hc-v1-cba-two-three-zone",
+      "relatedTitle": "对照二三联防",
+      "screenBeneficiaries": []
+    },
+    {
+      "id": "hc-v1-nba-lakers-scram-switch",
+      "number": "D-02",
+      "sourceKey": "nba-lakers-scram-switch",
+      "version": "half-court-v1",
+      "status": "approved",
+      "side": "defense",
+      "order": 12,
+      "contentSha256": "f8c9a1d36cfcc73eaf808d06b456e26d996dcfa092c99bd42212d347f8429696",
+      "category": "人盯人防守",
+      "family": "换防",
+      "tags": [
+        "Scram Switch",
+        "解围换防",
+        "挡拆",
+        "Lakers"
+      ],
+      "related": "hc-v1-wnba-hedge-low-help",
+      "relatedTitle": "对照延误后的回位",
+      "screenBeneficiaries": [
+        "o1",
+        "o1"
+      ]
+    },
+    {
+      "id": "hc-v1-wnba-hedge-low-help",
+      "number": "D-03",
+      "sourceKey": "wnba-hedge-low-help",
+      "version": "half-court-v1",
+      "status": "approved",
+      "side": "defense",
+      "order": 13,
+      "contentSha256": "2c55a7b453ebbbb068ac81f3441c95ce4ebeeba6c52ad105771682bb6c673ae8",
+      "category": "人盯人防守",
+      "family": "延误协防",
+      "tags": [
+        "大延误",
+        "弱侧协防",
+        "挤过",
+        "绕后",
+        "挡拆",
+        "Lynx"
+      ],
+      "related": "hc-v1-nba-suns-spain-roll",
+      "relatedTitle": "对照西班牙挡拆",
+      "screenBeneficiaries": [
+        "o1"
+      ]
+    },
+    {
+      "id": "hc-v1-cba-post-double",
+      "number": "D-04",
+      "sourceKey": "cba-post-double",
+      "version": "half-court-v1",
+      "status": "approved",
+      "side": "defense",
+      "order": 14,
+      "contentSha256": "bab00a27e0654a571027ce52bbad58caead3a0fb87882e16cf49e0c75af8c317",
+      "category": "人盯人防守",
+      "family": "低位夹击",
+      "tags": [
+        "协防",
+        "接稳",
+        "回位"
+      ],
+      "related": "hc-v1-cba-two-three-zone",
+      "relatedTitle": "对照联防补位",
+      "screenBeneficiaries": []
+    },
+    {
+      "id": "hc-v1-cba-two-three-zone",
+      "number": "D-05",
+      "sourceKey": "cba-two-three-zone",
+      "version": "half-court-v1",
+      "status": "approved",
+      "side": "defense",
+      "order": 15,
+      "contentSha256": "4209ed501deaa2286fc6092ecf20810efea23c9053c94dd50c968327741f5e37",
+      "category": "区域防守",
+      "family": "二三联防",
+      "tags": [
+        "2-3 Zone",
+        "轮转",
+        "弱侧补位",
+        "底角扑防"
+      ],
+      "related": "hc-v1-cba-post-double",
+      "relatedTitle": "对照夹击补位",
+      "screenBeneficiaries": []
+    }
+  ]
+}
