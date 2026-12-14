@@ -284,6 +284,8 @@
         ${notice.retry ? '<div class="agent-row"><button class="btn" type="button" data-agent-action="retry">重试</button></div>' : ''}
         ${diagnosticDetails(notice,state.trace)}` : '';
       stopControl.hidden = !active || active.action === 'cancel_question';
+      const save = host.querySelector('[data-agent-action="save"]');
+      if (save) save.disabled = Boolean(active);
       part('send').disabled = Boolean(active);
       part('send').textContent = active ? '处理中…' : '发送';
       form.setAttribute('aria-busy', String(Boolean(active)));
@@ -427,10 +429,17 @@
         return `<button type="button" class="btn" data-agent-action="version" data-value="${esc(item.id)}" aria-pressed="${item.id === version.id}"><b>${label} · ${esc(item.play.title)}</b><small>${esc(playedOutcome(item.play))}</small></button>`;
       }).join('')}</div>
       <div class="agent-row agent-version-info">
-        <p class="agent-version-meta">${esc(courtName(play))} · ${play.frames.length} 帧</p>
-        <button type="button" class="btn" data-agent-action="download">${PL.icon('download',16)}<span>下载 HTML</span></button>
+        <div class="agent-version-meta">
+          <p>${esc(courtName(play))} · ${play.frames.length} 帧</p>
+          <p id="agent-save-hint">只保存所选版本，保存后结束会话。</p>
+        </div>
+        <div class="agent-row agent-version-actions">
+          <button type="button" class="btn primary" data-agent-action="save" aria-describedby="agent-save-hint"${active?' disabled':''}>${PL.icon('save',16)}<span>保存到我的战术</span></button>
+          <button type="button" class="btn" data-agent-action="download">${PL.icon('download',16)}<span>下载 HTML</span></button>
+        </div>
       </div>
-      <p class="agent-download-status" data-agent="download-status" role="status"></p>
+      <p class="agent-action-status" data-agent="save-status" role="alert"></p>
+      <p class="agent-action-status" data-agent="download-status" role="status"></p>
       <div class="agent-replay-body"><div class="agent-board" data-agent="board" role="img" aria-label="战术球场" style="--agent-court-ratio:${aspectRatio}"></div>
         <div class="agent-transport">
           <label><span class="sr-only">演示进度</span><input type="range" min="0" step="0.001" max="${timeline.duration}" data-agent="range"><output data-agent="time"></output></label>
@@ -508,6 +517,41 @@
         button.removeAttribute('aria-busy');
         label.textContent = '下载 HTML';
       }
+    }
+
+    function saveVersion(button) {
+      const version = selectedVersion();
+      if (!version || active || disposed || documentLeaving || button.disabled || !button.isConnected) return;
+      const notice = part('save-status');
+      const { sessionId } = state;
+      // The board may contain unsaved edits, even for this exact version.
+      const play = { ...PL.clone(version.play), id:PL.newId(), side:'personal' };
+      play.title = play.title?.trim() || '未命名战术';
+      play.category ||= '其他';
+      play.tags ??= [];
+      try {
+        const stored = read(localStorage.getItem(sessionKey(sessionId)));
+        if (stored?.closed || memory.get(sessionId)?.closed || stored?.stateRevision > state.stateRevision) {
+          notice.textContent = '其他页面已更新或结束会话，请刷新后查看。';
+          return;
+        }
+        const issue = PL.saveIssue(play);
+        if (issue) {
+          notice.textContent = '未能保存。' + issue.message;
+          return;
+        }
+        button.disabled = true;
+        PL.saveFormal(play,{agentSessionId:sessionId,expectedRevision:null});
+      } catch (error) {
+        button.disabled = false;
+        notice.textContent = error.code === 'PLAYLINES_STORAGE_CONFLICT' ? error.message
+          : error.code === 'PLAYLINES_VALIDATION' || error.code === 'PLAYLINES_VERSION'
+            ? '未能保存。' + error.message + ' 请在画板中核对。'
+            : '未能保存到我的战术。当前会话和回放已保留，请检查浏览器存储空间后重试。';
+        return;
+      }
+      PL.toast('已保存到我的战术');
+      PL.go('personal',{}, {savedId:play.id,bypass:true});
     }
 
     function openEditor(trigger) {
@@ -753,6 +797,7 @@
           chooseFrame(selectedVersion().play.frames[timeline.at(state.view.t).index].id);
           input.focus();
           break;
+        case 'save': saveVersion(control); break;
         case 'download': void downloadVersion(control); break;
         case 'edit': openEditor(control); break;
       }

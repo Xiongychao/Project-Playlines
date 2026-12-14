@@ -95,6 +95,65 @@
     });
     return {errors,times:PL.makeTimeline(isVersioned(play)?play:{timeMode:mode},source).times};
   }
+  function ballAfter(action) {
+    if (action.kind==='pass') return action.target;
+    if (action.kind==='rebound') return action.player;
+    return null;
+  }
+  function recordedFlight(frame) {
+    return frame.ballAction || frame.actions?.find(({kind})=>flightKinds.has(kind));
+  }
+  function transitionError(frames,index) {
+    const frame=frames[index];
+    const before=frames[index-1];
+    const event=frame.ballEvent;
+    if (!event) return '';
+    if (!before) return '起始帧不能保留过渡球事件。请移除事件，或重新核对帧顺序。';
+    if (specialEvent(frame)) {
+      if (recordedFlight(frame)) return '同一过渡只能有一条球路线，请移除重复标注。';
+      if (before.ball!==event.from) return `上一帧应由${nameOf(event.from)}持球，请核对球事件的出球人。`;
+      if (frame.ball!==eventBall(event)) return '帧末球权与球事件的结果不一致，请重新确认球事件。';
+      if (!coordinates(before,event.from) || !coordinates(frame,event.target) || event.receiver && !coordinates(frame,event.receiver) ||
+        event.from[0]===event.target[0] || event.kind==='interception' && event.result!=='possession' ||
+        !(event.release>=0 && event.contact>event.release && event.contact<=1) || !(event.points?.length>=2)) {
+        return '请核对球事件的参与者、接触点及放球与接触时点。';
+      }
+    } else if (flightKinds.has(event.kind)) {
+      const action=recordedFlight(frame);
+      if (event.kind!=='rebound' && before.ball!==event.from) return `上一帧应由${nameOf(event.from)}持球，请核对出球人和帧顺序。`;
+      const matchingKind=action?.kind===event.kind || event.kind==='shot' && action?.kind==='pullup';
+      if (!matchingKind || action.player!==event.from || event.kind==='pass' &&
+        (event.target!==action.target || event.target?.[0]!==event.from?.[0]) || ballAfter(action)!==frame.ball) {
+        return '请核对球路、帧末球权与当前过渡的球事件。';
+      }
+    }
+    return '';
+  }
+  // Both the board and a selected Agent version must be playable before formal storage.
+  function saveIssue(play) {
+    const allLists=play.scenarios?.length?play.scenarios.map((item)=>item.frames):[play.frames];
+    const practice = isVersioned(play) && play.rosterMode==='practice';
+    const incomplete = !practice && allLists.some((frames)=>frames.some((frame)=>ids.some((id)=>!frame.players.some((p)=>p.id===id && p.placed!==false))));
+    const hasMotion = allLists.every((frames)=>frames.some((frame,i)=>i>0 && (frame.actions?.length || frame.ball!==frames[i-1].ball || frame.players.some((p)=>{
+      const from=coordinates(frames[i-1],p.id);
+      return (!practice || (p.placed!==false && from)) && distance(point(p),from)>0.1;
+    }))));
+    if (incomplete) return {message:'请在编排的各帧布置两队各 5 人。返回画板补齐站位。'};
+    if (!hasMotion) return {message:'请添加下一关键帧，并编排至少一段可演示的变化。'};
+    const invalidTime=allLists.some((frames)=>Object.keys(timeValues(frames,play).errors).length);
+    if (invalidTime) return {message:'有关键帧时间需要修正。返回画板展开「时间（选填）」。'};
+    for (const [branchIndex,frames] of allLists.entries()) {
+      for (const [frameIndex,frame] of frames.entries()) {
+        const error=transitionError(frames,frameIndex);
+        if (!error && !frame.reviewNote) continue;
+        const branch=play.scenarios?.[branchIndex]?.name;
+        const message=`${branch?`情景「${branch}」的`:''}第 ${frameIndex+1} 帧需要核对。${error || '动作已变更，请核对作者讲解或触发说明。'}`;
+        return {branchIndex,frameIndex,message};
+      }
+    }
+    return null;
+  }
+  PL.saveIssue=saveIssue;
   function timedPlay(play) {
     const saved = clone(play);
     const calculate = (frames) => {
@@ -1008,20 +1067,11 @@
       return [...list().slice(0,index)].reverse()
         .map(frame=>frame.actions.find(({kind})=>kind==='screen')).find(Boolean);
     }
-    function ballAfter(action) {
-      if (!action) return prior()?.ball ?? null;
-      if (action.kind==='pass') return action.target;
-      if (action.kind==='rebound') return action.player;
-      return null;
-    }
-    function recordedFlight(frame) {
-      return frame.ballAction || frame.actions.find(({kind})=>flightKinds.has(kind));
-    }
     function setFlight(frame,action) {
       if (!action) delete frame.ballEvent;
       else if (action.kind==='pass') frame.ballEvent={kind:'pass',from:action.player,target:action.target};
       else frame.ballEvent={kind:action.kind,from:action.player};
-      updateBall(ballAfter(action),false);
+      updateBall(action ? ballAfter(action) : prior()?.ball ?? null,false);
     }
     function actionAt(ref) {
       const frame=current();
@@ -1221,32 +1271,6 @@
         finishAction();
       });
     }
-    function transitionError(frames,index) {
-      const frame=frames[index];
-      const before=frames[index-1];
-      const event=frame.ballEvent;
-      if (!event) return '';
-      if (!before) return '起始帧不能保留过渡球事件。请移除事件，或重新核对帧顺序。';
-      if (specialEvent(frame)) {
-        if (recordedFlight(frame)) return '同一过渡只能有一条球路线，请移除重复标注。';
-        if (before.ball!==event.from) return `上一帧应由${nameOf(event.from)}持球，请核对球事件的出球人。`;
-        if (frame.ball!==eventBall(event)) return '帧末球权与球事件的结果不一致，请重新确认球事件。';
-        if (!coordinates(before,event.from) || !coordinates(frame,event.target) || event.receiver && !coordinates(frame,event.receiver) ||
-          event.from[0]===event.target[0] || event.kind==='interception' && event.result!=='possession' ||
-          !(event.release>=0 && event.contact>event.release && event.contact<=1) || !(event.points?.length>=2)) {
-          return '请核对球事件的参与者、接触点及放球与接触时点。';
-        }
-      } else if (flightKinds.has(event.kind)) {
-        const action=recordedFlight(frame);
-        if (event.kind!=='rebound' && before.ball!==event.from) return `上一帧应由${nameOf(event.from)}持球，请核对出球人和帧顺序。`;
-        const matchingKind=action?.kind===event.kind || event.kind==='shot' && action?.kind==='pullup';
-        if (!matchingKind || action.player!==event.from || event.kind==='pass' &&
-          (event.target!==action.target || event.target?.[0]!==event.from?.[0]) || ballAfter(action)!==frame.ball) {
-          return '请核对球路、帧末球权与当前过渡的球事件。';
-        }
-      }
-      return '';
-    }
     function canPreview() {
       const inconsistent=isVersioned(play)?-1:list().findIndex((frame,i)=>!!transitionError(list(),i));
       if (inconsistent>=0) {
@@ -1277,27 +1301,10 @@
     }
     function save() {
       const errors={};
-      const allLists=play.scenarios?.length?play.scenarios.map((item)=>item.frames):[play.frames];
       if (!saveForm.title.trim()) errors.title='请输入战术名称。';
       if (!saveForm.category) errors.category='请选择分类。';
-      const practice = isVersioned(play) && play.rosterMode==='practice';
-      const incomplete = !practice && allLists.some((frames)=>frames.some((frame)=>ids.some((id)=>!frame.players.some((p)=>p.id===id && p.placed!==false))));
-      const hasMotion = allLists.every((frames)=>frames.some((frame,i)=>i>0 && (frame.actions.length || frame.ball!==frames[i-1].ball || frame.players.some((p)=>{
-        const from=coordinates(frames[i-1],p.id);
-        return (!practice || (p.placed!==false && from)) && distance(point(p),from)>0.1;
-      }))));
-      const invalidTime=allLists.some((frames)=>Object.keys(timeValues(frames,play).errors).length);
-      const failedBranch=allLists.findIndex((frames)=>frames.some((frame,i)=>transitionError(frames,i) || frame.reviewNote));
-      let failedFrame=-1;
-      if (incomplete) errors.general='请在编排的各帧布置两队各 5 人。返回画板补齐站位。';
-      else if (!hasMotion) errors.general='请添加下一关键帧，并编排至少一段可演示的变化。';
-      else if (invalidTime) errors.general='有关键帧时间需要修正。返回画板展开「时间（选填）」。';
-      else if (failedBranch>=0) {
-        const frames=allLists[failedBranch];
-        failedFrame=frames.findIndex((frame,i)=>transitionError(frames,i) || frame.reviewNote);
-        const branchName=play.scenarios?.[failedBranch]?.name;
-        errors.general=`${branchName?`情景「${branchName}」的`:''}第 ${failedFrame+1} 帧需要核对。${transitionError(frames,failedFrame) || '动作已变更，请核对作者讲解或触发说明。'}`;
-      }
+      const problem=saveIssue(play);
+      if (problem) errors.general=problem.message;
       const fields={
         title:saveForm.title.trim(),
         category:saveForm.category,
@@ -1318,9 +1325,9 @@
       }
       saveForm.errors=errors;
       if (Object.keys(errors).length) {
-        if (failedFrame>=0) {
-          if (play.scenarios?.length) scenario=play.scenarios[failedBranch].id;
-          index=failedFrame;
+        if (problem?.frameIndex>=0) {
+          if (play.scenarios?.length) scenario=play.scenarios[problem.branchIndex].id;
+          index=problem.frameIndex;
           finishAction();
           persist();
         }

@@ -5,8 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { solveEvents } from '../../lib/agent-solver.mjs';
-import { checkTactic } from '../../lib/tactic-agent-rules.mjs';
+import { pickAndRoll } from './replay-fixture.mjs';
 import { eventually, launchBrowser } from '../playwright.mjs';
 
 const root = new URL(process.env.PLAYLINES_URL || 'http://127.0.0.1:4317/');
@@ -15,32 +14,15 @@ const views = { desktop:[1440,900], portrait:[390,844], landscape:[844,390] };
 const marker = 'private-conversation-fixture';
 const literal = '</script><span id="unescaped-note">教练备注</span>&\u2028\u2029$&';
 
-// Generate a real validated 8 s animation and revise it after the drive frame.
-// The two versions differ in the receiver and the finishing action.
-function makePlay(receiver, source) {
-  const ctx = source ? { source, anchor:source.frames[2] } : {};
-  const steps = [
-    ...(source ? [] : [
-      ['hold',{player:'o1'}], ['screen',{by:['o5'],for:'o1',against:'d1'}], ['dribble',{player:'o1'}]
-    ]),
-    ['roll',{player:'o5'}], ['pass',{from:'o1',to:receiver}],
-    ['shot',{player:receiver},receiver==='o3'?'three':'layup']
-  ];
-  const eventPlan = { court:'half', direction:'right', events:steps.map(([kind,actors,finish],i)=>({
-    id:'e'+i, kind, actors, finish, zone:'auto', requires:[], with:[], after:i?['e'+(i-1)]:[]
-  })) };
-  const solved = solveEvents(eventPlan,ctx);
-  assert.ok(solved.ok,JSON.stringify(solved.issues));
-  const result = checkTactic(solved.draft,{ ...ctx,animation:true,eventPlan,eventFrames:solved.eventFrames });
-  assert.ok(result.passed,JSON.stringify(result.issues));
-  const play = JSON.parse(JSON.stringify(result.play));
-  play.title = receiver==='o3' ? '外线 / 3 号 <三分>' : '高位 : 5 号 "顺下"';
+function makePlay(source) {
+  const play = pickAndRoll(source);
+  play.title = source ? '外线 / 3 号 <三分>' : '高位 : 5 号 "顺下"';
   play.description = literal;
   return play;
 }
 
-const first = makePlay('o5');
-const second = makePlay('o3',first);
+const first = makePlay();
+const second = makePlay(first);
 assert.deepEqual(first.frames.slice(0,3),second.frames.slice(0,3));
 const action = (page,key) => page.locator(`[data-agent-action="${key}"]`);
 const part = (page,key) => page.locator(`[data-agent="${key}"]`);

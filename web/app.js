@@ -96,6 +96,7 @@
     return Object.assign(new Error(message),{code,validation});
   }
 
+  const sessionSaved = (records,id) => records.some(record => record.completedAgentSessionId === id && !!record.formal);
   function writePlay(play, formal, {agentSessionId,expectedRevision} = {}) {
     let records = editableRecords();
     const snapshot = records.find(record => record.id === play.id);
@@ -107,11 +108,15 @@
       throw recordError('此战术的动画版本需要以原版本打开，或明确按新版另存。','PLAYLINES_VERSION');
     }
     if (formal && play.animationVersion) {
-      const validation = PL.validateAnimation?.(play);
+      const validation = PL.validateAnimation?.(play,{stage:'save'});
       if (!validation?.passed) {
         throw recordError(validation?.issues?.[0]?.message || '战术尚未通过保存前检查。','PLAYLINES_VALIDATION',validation);
       }
       records = editableRecords();
+    }
+    // Only direct Agent saves supply a session here. Existing board drafts stay independent.
+    if (formal && agentSessionId && sessionSaved(records,agentSessionId)) {
+      throw recordError('本次会话的战术已保存，请到「我的战术」查看。','PLAYLINES_STORAGE_CONFLICT');
     }
     let row = records.find(record => record.id === play.id);
     if ((row?.date ?? null) !== (snapshot?.date ?? null)) {
@@ -123,7 +128,7 @@
     }
     row.date = Math.max(Date.now(),(Number(row.date) || 0) + 1);
     row.draft = formal ? null : clone(play);
-    const completedSession = formal ? row.agentSessionId : null;
+    const completedSession = formal ? (row.agentSessionId ?? agentSessionId) : null;
     if (formal) {
       row.formal = clone(play);
       if (completedSession) row.completedAgentSessionId = completedSession;
@@ -152,7 +157,7 @@
   };
   PL.draftVersion = id => loadRecords().find(record => record.id === id)?.date ?? null;
   PL.hasDraft = id => loadRecords().some(record => record.id === id && !!record.draft);
-  PL.hasFormalAgentSession = id => loadRecords().some(record => record.completedAgentSessionId === id && !!record.formal);
+  PL.hasFormalAgentSession = id => sessionSaved(loadRecords(),id);
   PL.getPlay = id => clone((PL.teaching || []).find(p => p.id === id) ||
     (PL.historicalTeaching || []).find(p => p.id === id) ||
     (PL.actionLab?.id === id ? PL.actionLab : null) ||

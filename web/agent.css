@@ -49,10 +49,12 @@
 .agent-versions button { display: grid; justify-items: start; align-content: center; gap: 2px; padding: 8px 10px; text-align: left; }
 .agent-versions small { font-weight: 520; }
 .agent-version-info { justify-content: space-between; margin-bottom: 8px; }
-.agent-version-meta { flex: 1 1 120px; }
-.agent-version-info .btn { flex: none; }
+.agent-version-meta { flex: 1 1 212px; }
+#agent-save-hint { margin-top: 2px; font-size: 13px; }
+.agent-version-actions { min-width: 0; }
+.agent-version-actions .btn { flex: 1 0 auto; }
 .agent-version-info .btn[aria-busy="true"] { opacity: 1; color: var(--muted); cursor: progress; }
-.agent-download-status:not(:empty) { margin-bottom: 8px; padding: 8px 10px; border-radius: 8px; background: #faf0e8; color: #842f24; }
+.agent-action-status:not(:empty) { margin-bottom: 8px; padding: 8px 10px; border-radius: 8px; background: #faf0e8; color: #842f24; }
 .agent-replay-body { display: grid; min-width: 0; gap: 9px; }
 .agent-board { display: grid; place-items: center; min-width: 0; padding: 3px; background: #edece3; border-radius: 9px; }
 .agent-board svg { width: min(100%, calc(455px * var(--agent-court-ratio))); height: auto; }

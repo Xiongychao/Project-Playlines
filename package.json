@@ -12,6 +12,7 @@
     "test": "node --test tests/generation.test.mjs",
     "test:browser": "node tests/prd.mjs",
     "test:agent-download": "node tests/tactic-agent/download-ui.mjs",
+    "test:agent-save": "node tests/tactic-agent/save-ui.mjs",
     "test:teaching-links": "node tests/navigation/teaching-links.mjs",
     "test:generate": "node tests/generation-ui.mjs",
     "test:competition": "node --test tests/competition-data.test.mjs tests/competition-render.test.mjs && node tests/competition-ui.mjs",
