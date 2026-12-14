@@ -107,7 +107,7 @@ try {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror',error=>errors.push(error.message));
-  await page.goto(`${app.url}/#generate`);
+  await page.goto(`${app.url}/#personal`);
   await page.getByRole('link',{ name:'战术 Agent',exact:true }).click();
   assert.equal(await page.locator('meta[name="playlines-build"]').getAttribute('content'),build);
 

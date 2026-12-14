@@ -28,7 +28,7 @@ const readBuild = async () => {
   return revision;
 };
 const buildId = await readBuild();
-console.log(`Navigation player and generator | build ${buildId}`);
+console.log(`Navigation player and Agent | build ${buildId}`);
 const browser = await launchBrowser();
 
 const command = (page, action, value) => page.locator(`[data-command="${action}"]${value == null ? '' : `[data-value="${value}"]`}`);
@@ -38,8 +38,9 @@ const card = (page, id) => page.locator(`.card-open[href="#player?id=${id}"]`);
 const heading = (page) => page.locator('main h1').first();
 const currentId = (page) => new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('id');
 const hashRoute = (page, route) => page.waitForURL(url => (url.hash.slice(1).split('?')[0] || 'personal') === route);
-const statusIs = (page, pattern) => eventually(async () => assert.match(await page.locator('.creator-status').innerText(), pattern));
-const readSaved = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('playlines-creator-v1')));
+const statusIs = (page, pattern) => eventually(async () => assert.match(await page.locator('[data-agent=status]').innerText(), pattern));
+const readSaved = (page, sessionId) => page.evaluate(id =>
+  JSON.parse(localStorage.getItem('playlines-tactic-agent-session:' + (id || document.querySelector('[data-agent-session]').dataset.agentSession))), sessionId);
 const nextPaint = (page) => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
 async function playerState(page) {
@@ -264,13 +265,13 @@ async function checkPlayerLayers({ page, hit, pass, shot, environmentId }) {
     { landing: page.url(), fullScreen: await fullscreen(), playerElements: await page.locator('.pl-page').count() }, [await shot('T16-clean-history')]);
 }
 
-async function checkCreator({ page, context, hit, pass, shot, environmentId }) {
-  const names = { original: '首个生成战术', wait: '继续等待后生成的战术', stopped: '已停止旧回包', last: '新请求确认结果', browser: '浏览器后退旧请求' };
-  const prompts = { original: '首次半场底线反切需求', wait: '继续等待的受控战术需求', stopped: '停止的旧请求战术需求', last: '重进后新提交的战术需求', browser: '原生后退确认战术需求' };
+async function checkAgent({ page, context, hit, pass, shot, environmentId }) {
+  const names = { original: '首个生成战术', other: '新会话的反切战术', wait: '继续等待后生成的战术', stopped: '已停止旧回包', last: '新请求确认结果', browser: '浏览器后退旧请求' };
+  const prompts = { original: '首次半场底线反切需求', other: '再画一套底线反切', wait: '继续等待的受控战术需求', stopped: '停止的旧请求战术需求', last: '重进后新提交的战术需求', browser: '原生后退确认战术需求' };
   await context.addInitScript((stalePrompt) => {
     const fetchOriginal = window.fetch.bind(window);
     window.fetch = async (url, options) => {
-      if (!String(url).endsWith('/api/generate') || JSON.parse(options.body).prompt !== stalePrompt) return fetchOriginal(url, options);
+      if (!String(url).endsWith('/api/tactic-agent') || JSON.parse(options.body).input !== stalePrompt) return fetchOriginal(url, options);
       const { signal, ...body } = options;
       signal.addEventListener('abort', () => { window.stoppedRequestAborted = true; }, { once: true });
       // Deliver this one response despite cancellation to exercise the obsolete-request guard.
@@ -288,24 +289,32 @@ async function checkCreator({ page, context, hit, pass, shot, environmentId }) {
     const gate = Promise.withResolvers();
     gates.set(prompts[key], gate);
   }
-  await context.route('**/api/generate', async route => {
-    const { prompt } = route.request().postDataJSON();
+  await context.route('**/api/tactic-agent', async route => {
+    const { input: prompt, sessionId, requestId, stateRevision, action } = route.request().postDataJSON();
+    if (action === 'cancel_request') return route.fulfill({ json: { status: 'canceled', requestId, sessionId, stateRevision } });
     requests.set(prompt, (requests.get(prompt) || 0) + 1);
     await gates.get(prompt)?.promise;
     const key = Object.keys(prompts).find(key => prompts[key] === prompt);
     const play = normalizePlan({ ...plan(), title: names[key] });
-    try { await route.fulfill({ json: { source: 'ai', play } }); } catch (error) {
+    try { await route.fulfill({ json: {
+      status: 'ready', sessionId, requestId, stateRevision: stateRevision + 1, stateToken: 'controlled',
+      version: { id: 'version-' + requestId, play },
+    } }); } catch (error) {
       if (key !== 'browser') throw error;
     }
   });
-  const creatorLink = page.getByRole('link', { name: /^(单次 )?AI 生成$/ });
-  const idea = page.getByLabel('你的战术需求');
-  const submit = page.getByRole('button', { name: /^(生成战术应用|生成中…)$/ });
-  const open = page.getByRole('button', { name: '在画板中编辑' });
-  const result = page.locator('.creator-result h2');
-  const resultSource = page.locator('.creator-result small');
+  const agentLink = page.getByRole('link', { name: '战术 Agent', exact: true });
+  const idea = page.locator('[data-agent=input]');
+  const submit = page.locator('[data-agent=send]');
+  const open = page.locator('[data-agent-action=edit]');
+  const result = page.locator('[data-agent-action=version][aria-pressed=true] b');
   const promptModal = page.getByRole('dialog', { name: '战术仍在生成' });
-  const currentTitle = (key) => eventually(async () => assert.equal(await result.innerText(), names[key]));
+  const currentTitle = key => eventually(async () => assert.equal(await result.innerText(), '当前版本 · ' + names[key]));
+  const resume = async sessionId => {
+    await hit(page.locator('[data-agent-action=history]'));
+    await hit(page.locator(`[data-agent-history="${sessionId}"]`));
+    await page.locator(`[data-agent-session="${sessionId}"]`).waitFor();
+  };
   const request = async key => {
     await idea.fill(prompts[key]);
     await hit(submit);
@@ -317,38 +326,48 @@ async function checkCreator({ page, context, hit, pass, shot, environmentId }) {
 
   try {
     await page.goto(base.href);
-    await hit(creatorLink);
-    await request('original');
-    await currentTitle('original');
-    assert.equal(await resultSource.innerText(), '在线 AI 生成');
-    for (const source of ['ai', 'example']) {
-      if (source === 'example') await hit(page.getByRole('button', { name: '查看离线示例' }));
+    await hit(agentLink);
+    let sessionId;
+    for (const source of ['original', 'other']) {
+      if (source === 'other') await hit(page.locator('[data-agent-action=reset]'));
+      await request(source);
+      await currentTitle(source);
       const title = await result.innerText();
-      const mark = await resultSource.innerText();
+      const activeId = (await readSaved(page)).sessionId;
+      if (source === 'original') sessionId = activeId;
+      else assert.notEqual(activeId, sessionId);
+      const inspect = async () => {
+        assert.equal(await result.innerText(), title);
+        assert.equal(await page.locator('.agent-thread .is-coach p').innerText(), prompts[source]);
+        const session = await readSaved(page);
+        assert.equal(session.sessionId, activeId);
+        assert.equal(session.current.play.title, names[source]);
+        return session;
+      };
+      await inspect();
       await hit(open);
       await hashRoute(page, 'editor');
       const id = currentId(page);
-      assert.equal(await back(page).innerText(), '返回 AI 生成');
+      assert.equal(await back(page).innerText(), '返回战术 Agent');
       await hit(back(page));
-      await hashRoute(page, 'generate');
-      assert.equal(await idea.inputValue(), prompts.original);
-      assert.equal(await result.innerText(), title);
-      assert.equal(await resultSource.innerText(), mark);
+      await hashRoute(page, 'agent');
+      await inspect();
       await page.reload();
-      assert.equal(await idea.inputValue(), prompts.original);
-      assert.equal((await readSaved(page)).result.draftId, id);
+      const restored = await inspect();
+      assert.equal(restored.draftIds[restored.current.id], id);
       await hit(open);
       await hashRoute(page, 'editor');
       assert.equal(currentId(page), id);
       await hit(back(page));
-      await hashRoute(page, 'generate');
-      drafts.push({ source, title, mark, id });
+      await hashRoute(page, 'agent');
+      await inspect();
+      drafts.push({ source, title, prompt: prompts[source], sessionId: activeId, id });
       evidence.push(await shot(`T15-${source}-restored`));
     }
     assert.notEqual(drafts[0].id, drafts[1].id);
-    assert.match(drafts[1].mark, /离线示例/);
-    pass('NAV-T15.1', '在线和示例结果、原输入和对应稿 ID 返回与刷新后仍可恢复', drafts, evidence);
+    pass('NAV-T15.1', '两次 Agent 会话的结果、原输入和各自的草稿 ID 返回与刷新后仍可恢复', drafts, evidence);
 
+    await resume(sessionId);
     const waiting = await request('wait');
     const generatorUrl = page.url();
     await hit(home(page));
@@ -360,7 +379,7 @@ async function checkCreator({ page, context, hit, pass, shot, environmentId }) {
     assert.equal(page.url(), generatorUrl);
     assert.equal(await submit.isDisabled(), true);
     assert.equal(requests.get(prompts.wait), 1);
-    await statusIs(page, /正在编排/);
+    await statusIs(page, /正在处理/);
     waiting.resolve();
     await currentTitle('wait');
     pass('NAV-T15.2', '继续等待保持地址、请求与禁用状态；按原请求返回结果',
@@ -386,44 +405,46 @@ async function checkCreator({ page, context, hit, pass, shot, environmentId }) {
     const stoppedNavigations = await page.evaluate(() => window.readStopNavigations());
     assert.deepEqual(stoppedNavigations, ['#personal']);
     assert.equal(await page.evaluate(() => window.stoppedRequestAborted), true);
-    await hit(creatorLink);
+    await hit(agentLink);
+    await resume(sessionId);
     assert.equal(await idea.inputValue(), prompts.stopped);
     await currentTitle('wait');
-    assert.equal((await readSaved(page)).result.play.title, names.wait);
+    assert.equal((await readSaved(page)).current.play.title, names.wait);
     await request('last');
     await currentTitle('last');
     stopped.resolve();
     await page.waitForFunction(() => window.stoppedResponseDecoded === true);
     await nextPaint(page);
     await currentTitle('last');
-    assert.equal((await readSaved(page)).result.play.title, names.last);
+    assert.equal((await readSaved(page)).current.play.title, names.last);
     const native = {};
     if (environmentId === 'D') {
       const previous = await request('browser');
       await page.evaluate(() => history.back());
       await promptModal.waitFor();
-      await hashRoute(page, 'generate');
+      await hashRoute(page, 'agent');
       await hit(promptModal.getByRole('button', { name: '继续等待' }));
       await promptModal.waitFor({ state: 'hidden' });
-      await hashRoute(page, 'generate');
+      await hashRoute(page, 'agent');
       assert.equal(await submit.isDisabled(), true);
       await page.evaluate(() => history.back());
       await promptModal.waitFor();
-      await hashRoute(page, 'generate');
+      await hashRoute(page, 'agent');
       await hit(promptModal.getByRole('button', { name: '停止生成并离开' }));
       await hashRoute(page, 'personal');
       previous.resolve();
       assert.equal(requests.get(prompts.browser), 1);
-      Object.assign(native, { landing: page.url(), prompt: (await readSaved(page)).prompt });
-      await hit(creatorLink);
+      Object.assign(native, { landing: page.url(), prompt: (await readSaved(page, sessionId)).input });
+      await hit(agentLink);
+      await resume(sessionId);
       await currentTitle('last');
     }
     pass('NAV-T15.3', '停止只离开一次，保留已有结果；旧响应晚到也不能覆盖新结果',
-      { stopped: true, stoppedNavigations, lateReplyDecoded: true, freshTitle: await result.innerText(), persisted: (await readSaved(page)).result.play.title,
+      { stopped: true, stoppedNavigations, lateReplyDecoded: true, freshTitle: await result.innerText(), persisted: (await readSaved(page)).current.play.title,
         requests: Object.fromEntries(requests), desktopNative: native }, [await shot('T15-late-response-rejected')]);
 
     const downloaded = page.waitForEvent('download');
-    await hit(page.getByRole('button', { name: '下载 HTML' }));
+    await hit(page.locator('[data-agent-action=download]'));
     const archive = await downloaded;
     const filename = join(temporary, `${environmentId}.html`);
     await archive.saveAs(filename);
@@ -431,6 +452,7 @@ async function checkCreator({ page, context, hit, pass, shot, environmentId }) {
     try {
       const portable = await offlineContext.newPage();
       await portable.goto(pathToFileURL(filename).href);
+      assert.equal(await portable.locator('#title').innerText(), names.last);
       const press = devices[environmentId].hasTouch ? 'tap' : 'click';
       await portable.getByRole('button', { name: '2 · 沿底线反切' })[press]();
       const frame = await portable.locator('#clock').innerText();
@@ -442,8 +464,8 @@ async function checkCreator({ page, context, hit, pass, shot, environmentId }) {
       assert.equal(await portable.locator('.page-navigation, [data-route], [data-nav-home]').count(), 0);
       const file = `NAV-${environmentId}-T15-offline-html.png`;
       await portable.screenshot({ path: join(output, file), fullPage: true });
-      pass('NAV-T15.4', 'AI 和离线示例来源准确；下载 HTML 脱网可选帧和步进',
-        { sources: drafts.map(draft => draft.mark), frame, stepped, filename: archive.suggestedFilename() }, [...evidence, file]);
+      pass('NAV-T15.4', 'Agent 当前战术来源准确，下载 HTML 脱网可选帧和步进',
+        { source: await portable.locator('#source').innerText(), frame, stepped, filename: archive.suggestedFilename() }, [...evidence, file]);
     } finally {
       await offlineContext.close();
     }
@@ -452,7 +474,7 @@ async function checkCreator({ page, context, hit, pass, shot, environmentId }) {
   }
 }
 
-const groups = [['NAV-T05', 4, checkPlayer], ['NAV-T15', 4, checkCreator], ['NAV-T16', 3, checkPlayerLayers]];
+const groups = [['NAV-T05', 4, checkPlayer], ['NAV-T15', 4, checkAgent], ['NAV-T16', 3, checkPlayerLayers]];
 const selectedDevices = process.argv.slice(2).filter(value => Object.hasOwn(devices, value));
 const selectedCases = process.argv.slice(2).filter(value => value.startsWith('NAV-T'));
 try {

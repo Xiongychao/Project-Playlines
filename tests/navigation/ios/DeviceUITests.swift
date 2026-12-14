@@ -189,6 +189,12 @@ final class DeviceUITests: XCTestCase {
       .withOffset(CGVector(dx:x,dy:y))
   }
 
+  private func visibleCard(_ state:[String:Any], _ route:String) -> [String:Any]? {
+    (state["list"] as? [[String:Any]])?.first {
+      $0["route"] as? String == route && $0["tap"] is [Double]
+    }
+  }
+
   private func browserBack(_ mode:String) {
     tree(mode+" before system Safari Back")
     let before = endpoint(mode)["at"] as? Double ?? 0
@@ -355,13 +361,15 @@ final class DeviceUITests: XCTestCase {
     takeEffect(mode,"defense teaching filter",perform: { self.tap("防守教学") }) {
       $0["teachingFilter"] as? String == "defense"
     }
-    let teachingLink = "挡拆防守，查看演示"
+    // D-03 is the active defensive pick-and-roll lesson in the half-court catalog.
+    let teachingLink = "山猫 · 上提延误与弱侧协防顺下，查看演示"
+    let teachingRoute = "#player?id=hc-v1-wnba-hedge-low-help"
     reveal(control(teachingLink))
     let source = waitState(mode,"teaching filter and card") {
       self.hash($0,"#teaching") && $0["teachingFilter"] as? String == "defense"
     }
     let opening = takeEffect(mode,"teaching player and visible destination labels",perform: { self.tap(teachingLink) }) {
-      self.hash($0,"#player") && self.nav($0,label:"返回教学库") && self.seconds($0)>=0
+      self.hash($0,teachingRoute) && self.nav($0,label:"返回教学库") && self.seconds($0)>=0
     }
     shot(mode+" teaching player controls")
     let next = web.buttons.matching(NSPredicate(format:"label BEGINSWITH %@", "下一")).firstMatch
@@ -394,12 +402,24 @@ final class DeviceUITests: XCTestCase {
       }
     }
     shot(mode+" rotated and scrolled player")
-    let recovered = takeEffect(mode,"returned teaching filter",perform: { self.tap("返回教学库",sticky:true,mode:mode) }) {
-      self.hash($0,"#teaching") && $0["teachingFilter"] as? String == "defense" && self.control(teachingLink).isHittable
+    let recovered = takeEffect(mode,"returned teaching filter",perform: {
+      if self.hash(self.endpoint(mode),teachingRoute) { self.tap("返回教学库",sticky:true,mode:mode) }
+    }) {
+      self.hash($0,"#teaching") && $0["teachingFilter"] as? String == "defense" && self.visibleCard($0,teachingRoute) != nil
     }
     print("NAV-IOS \(mode) teaching scroll source \(source["scroll"] ?? "?") restored \(recovered["scroll"] ?? "?")")
     shot(mode+" recovered teaching")
-    takeEffect(mode,"teaching player reopened before using home",perform: { self.tap(teachingLink) }) { self.hash($0,"#player") }
+    // Tap the visible part of the same link without first revealing it. XCTest's
+    // default tap point can lie offscreen after rotation on a 447 px tall card.
+    takeEffect(mode,"teaching player reopened before using home",perform: {
+      guard let card = self.visibleCard(self.endpoint(mode),teachingRoute),
+            let box = card["box"] as? [Double], let point = card["tap"] as? [Double] else { return }
+      let item = self.control(teachingLink)
+      XCTAssertTrue(item.exists)
+      let rect = item.frame
+      let native = self.relativePoint(rect.minX+point[0]-box[0],rect.minY+point[1]-box[1])
+      self.nativeGesture { native.tap() }
+    }) { self.hash($0,teachingRoute) }
     takeEffect(mode,"scrolled replay before home",perform: { self.scroll(x:0.32) }) {
       ($0["scroll"] as? Double ?? 0)>2 && self.nav($0,label:"返回教学库")
     }

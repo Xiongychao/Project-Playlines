@@ -8,7 +8,7 @@ const output = resolve(process.env.PLAYLINES_QA_OUT || 'test-results/half-court/
 const evidenceMode = /^(localhost|127\.0\.0\.1)$/.test(origin.hostname)?'loopback-real-model':'authorized-anonymous-real-model';
 await mkdir(output,{recursive:true});
 const scenarios=[
-  { entry:'direct',path:'generate',coverage:'hedge',direction:'right',
+  { entry:'agent-hedge',path:'tactic-agent',coverage:'hedge',direction:'right',
     input:'面向右篮，1、2、3 在右侧执行。2 给 1 持球掩护，守 2 大延误，守 1 先追上，随后守 2 回位。攻 2 外弹接球投，4、5 在弱侧接应。自动节奏。' },
   { entry:'agent',path:'tactic-agent',coverage:'switch',direction:'left',
     input:'半场攻左篮，右侧红 2 给持球红 1 掩护，蓝 1 和蓝 2 换防，红 2 顺下接红 1 传球上篮，另外三人拉开。' },
@@ -27,22 +27,22 @@ async function run(scenario) {
   const page=await context.newPage();
   try {
     assert.deepEqual(await context.storageState(),{cookies:[],origins:[]});
-    await page.goto(new URL(scenario.entry==='direct'?'#generate':'#agent',origin).href,{waitUntil:'domcontentloaded'});
+    await page.goto(new URL('#agent',origin).href,{waitUntil:'domcontentloaded'});
     record.build=await page.locator('meta[name="playlines-build"]').getAttribute('content');
     assert.ok(record.build);
-    const input=scenario.entry==='direct'?page.locator('#idea'):page.locator('[data-agent="input"]');
+    const input=page.locator('[data-agent="input"]');
     await input.fill(scenario.input);
     const pending=page.waitForResponse(response=>response.request().method()==='POST' &&
       new URL(response.url()).pathname.endsWith('/api/'+scenario.path),{timeout:56_000});
-    const submit=scenario.entry==='direct'?page.locator('[data-generate]'):page.locator('[data-agent="send"]');
+    const submit=page.locator('[data-agent="send"]');
     await submit.click();
     const response=await pending;
     const { stateToken,...safe }=await response.json();
     record.http=response.status();
     record.response=safe;
     assert.equal(record.http,200,safe.error);
-    assert.equal(scenario.entry==='direct'?safe.source:safe.status,scenario.entry==='direct'?'ai':'ready',safe.error || safe.question?.text);
-    const play=safe.play || safe.version.play;
+    assert.equal(safe.status,'ready',safe.error || safe.question?.text);
+    const play=safe.version.play;
     assert.equal(play.animationVersion,'half-court-v1');
     assert.equal(play.direction,scenario.direction);
     assert.equal(play.frames.at(-1).t,8);
@@ -52,30 +52,13 @@ async function run(scenario) {
     const lastShot=play.frames.at(-1).actions.find(action=>action.kind==='shot');
     assert.equal(lastShot.player,'o2');
     if (scenario.entry==='agent') assert.equal(lastShot.finish,'layup');
-    if (scenario.entry==='direct') {
-      const frame=page.frameLocator('iframe[title="战术应用预览"]');
-      await frame.locator('#ready').waitFor();
-      const next=frame.locator('#next');
-      await next.scrollIntoViewIfNeeded();
-      await next.click();
-      await eventually(async()=>{
-        assert.equal(Number(await frame.locator('#time').inputValue()),.1);
-        assert.ok((await frame.locator('#clock').innerText()).startsWith('0.1'));
-      });
-    } else {
-      await page.locator('[data-agent="board"] svg').waitFor();
-      await page.locator('[data-agent-action="step-forward"]').click();
-      assert.match(await page.locator('[data-agent="time"]').innerText(),/^0\.1 /);
-    }
+    await page.locator('[data-agent="board"] svg').waitFor();
+    await page.locator('[data-agent-action="step-forward"]').click();
+    assert.match(await page.locator('[data-agent="time"]').innerText(),/^0\.1 /);
     await screenshot(page,'preview');
     await page.reload({waitUntil:'domcontentloaded'});
-    if (scenario.entry==='direct') {
-      await page.frameLocator('iframe[title="战术应用预览"]').locator('#ready').waitFor();
-      assert.equal(await input.inputValue(),scenario.input);
-    } else {
-      await page.getByText(scenario.input,{exact:true}).waitFor();
-      assert.match(await page.locator('[data-agent="time"]').innerText(),/^0\.1 /);
-    }
+    await page.getByText(scenario.input,{exact:true}).waitFor();
+    assert.match(await page.locator('[data-agent="time"]').innerText(),/^0\.1 /);
     const edit=page.getByRole('button',{name:'在画板中编辑',exact:true});
     await edit.click();
     await page.waitForURL(url=>url.hash.startsWith('#editor'));

@@ -2,6 +2,10 @@
 
 从首页进入「战术 Agent」。教练可以描述一套五对五战术，回答会改变战术结果的问题，在回放中选中关键帧后续编。使用「在画板中编辑」打开当前选中版本，沿用画板的正式保存流程。已保存的作品从「我的战术」重开。
 
+选择当前、上一版或历史版本，点「下载 HTML」直接保存所选战术，无需先保存到个人库。下载前重新检查动作和球权。离线文件保留十人战术、讲解、关键帧和回放交互。
+
+当前会话和「历史会话」都可删除。确认后移除该会话及其全部版本，刷新后也不会恢复。正式保存的作品和已创建的草稿单独管理。生成中返回时可选择「继续等待」或「停止生成并离开」。
+
 ## 实现
 
 - `web/agent.js` 将对话、问题、两版回放和续编锚点保存到当前浏览器。未完成请求会恢复输入，等待教练主动发送。回放使用共用球场和时间线，可切换版本及按 0.1 秒步进。画板使用当前选中版本的独立草稿。
@@ -15,7 +19,7 @@
 
 | 要求 | 主要实现 | 验收覆盖 |
 | --- | --- | --- |
-| TA-R01 | `web/generator.js`、`web/agent.js`、`web/agent.css` | TA-T01–T02、TA-T25、TA-T38 |
+| TA-R01 | `web/portable.js`、`web/agent.js`、`web/agent.css` | TA-T01–T02、TA-T25、TA-T38 |
 | TA-R02 | `lib/tactic-agent.mjs` 的意图、澄清和继承 | TA-T03–T10、TA-T22、TA-T26 |
 | TA-R03 | `lib/tactic-agent.mjs` 与 `lib/tactic-agent-rules.mjs` 的服务端工具 | TA-T10–T13、TA-T18、TA-T31、TA-T33 |
 | TA-R04 | `lib/tactic-agent-rules.mjs` 的帧、动作、球权和出手校验 | TA-T03、TA-T09、TA-T13–T20、TA-T23 |
@@ -39,11 +43,15 @@ npm run build
 npm run build:worker
 npm test
 npm run test:generate
+npm run test:agent-download
+npm run test:teaching-links
 npm run test:browser
 npm run test:competition
 npm run test:court
 npm run test:navigation
 ```
+
+使用已配置模型的测试地址执行 `PLAYLINES_URL=http://127.0.0.1:4317/ node tests/tactic-agent/entry-live.mjs`。该脚本在独立的手机触控视口真实生成一套战术，核验旧入口、跨标签页删除、个人草稿另存、正式作品删除及删除后的离线回放。只操作新建的浏览器测试上下文。
 
 在线生成由服务端环境变量 `PLAYLINES_AI_API_KEY` 配置。可选的 `PLAYLINES_AGENT_STATE_SECRET` 用于单独管理会话签名密钥。相关测试使用受控模型时，在证据中明确标记。
 

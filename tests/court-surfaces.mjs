@@ -6,6 +6,7 @@ import { launchBrowser, eventually } from './playwright.mjs';
 import { courtFixture, fixtureIds, saveCourtFixtures, viewports } from './court-fixtures.mjs';
 import { assertCourt, courtMeasure, evidence, near, resultFile, screenshot } from './court-checks.mjs';
 import { httpHost, legacyCheckout, localApp, switchableOrigin } from './court-host.mjs';
+import { checkTactic } from '../lib/tactic-agent-rules.mjs';
 import { plan, upstreamResult } from './model-fixture.mjs';
 
 const board = '[data-ui="board"] svg.pl-court';
@@ -129,8 +130,8 @@ const shortLandscapes = {
 };
 const previewViewports = { D:viewports.D, P:viewports.P, L:viewports.L, ...shortLandscapes };
 
-async function compactPortable(view) {
-  const metrics = await view.locator('#ready').evaluate(root => {
+async function compactPortable(view, agent = false) {
+  const metrics = await view.locator(agent ? '.agent-replay-body' : '#ready').evaluate((root,agent) => {
     const range = node => {
       const { left,top,right,bottom,width,height } = node.getBoundingClientRect();
       return { left,top,right,bottom,width,height };
@@ -143,44 +144,55 @@ async function compactPortable(view) {
     return {
       viewport:[window.visualViewport.width,window.visualViewport.height],
       court:[start.x,start.y,end.x,end.y],
-      transport:range(root.querySelector('.transport')),
-      targets:[...root.querySelectorAll('.transport :is(button,input), #frames button:first-child')].map(range),
+      transport:range(root.querySelector(agent ? '.agent-transport' : '.transport')),
+      targets:[...root.querySelectorAll(agent
+        ? '.agent-transport :is(input,select), [data-agent=play], [data-agent=previous-step], [data-agent=next-step], [data-agent=frames] button:first-child'
+        : '.transport :is(button,input), #frames button:first-child')].map(range),
+      inset:agent ? document.querySelector('.page-scroll').getBoundingClientRect().top : 0,
       xOverflow:document.documentElement.scrollWidth-document.documentElement.clientWidth,
     };
-  });
+  }, agent);
+  if (agent) assert.equal(metrics.targets.length,6,'Range, three playback controls, speed and first frame');
   const [width,height]=metrics.viewport;
   const [left,top,right,bottom]=metrics.court;
-  assert.ok(left>=-1 && top>=-1 && right<=width+1 && bottom<=height+1, 'Full painted court visible in the landscape panel');
+  assert.ok(left>=-1 && top>=metrics.inset-1 && right<=width+1 && bottom<=height+1, 'Full painted court visible in the landscape panel');
   assert.ok(right<=metrics.transport.left+1, 'Landscape controls sit beside the court');
   assert.ok(metrics.targets.every(target =>
-    target.width>=44 && target.height>=44 && target.left>=-1 && target.top>=-1 &&
+    target.width>=44 && target.height>=44 && target.left>=-1 && target.top>=metrics.inset-1 &&
     target.right<=width+1 && target.bottom<=height+1), 'All primary touch controls and first frame are visible with 44 px targets');
   assert.ok(metrics.xOverflow<=1);
   return metrics;
 }
 
-async function compactPreview(page,frame,viewport) {
-  const element = page.locator(previewSelector);
-  await element.evaluate(node => node.scrollIntoView({block:'start'}));
-  const frameRect = await element.boundingBox();
-  assert.ok(frameRect.y>=-1 && frameRect.y+frameRect.height<=viewport.height+1, 'Preview iframe fits the visual viewport');
-  const scrollY = await page.evaluate(() => window.scrollY);
-  const metrics = await compactPortable(frame);
-  await frame.locator('#next').tap();
-  near(Number(await frame.locator('#time').inputValue()),.1,.002,'Short landscape touch step');
-  near(await page.evaluate(() => window.scrollY),scrollY,1,'Preview touch does not scroll its containing page');
-  return { frameRect,...metrics };
+async function compactPreview(page) {
+  const scroll = () => page.locator('.page-scroll').evaluate(node => node.scrollTop);
+  const initial = await scroll();
+  const metrics = await compactPortable(page,true);
+  await page.locator('[data-agent=next-step]').tap();
+  near(Number(await page.locator('[data-agent=range]').inputValue()),.1,.002,'Short landscape touch step');
+  near(await scroll(),initial,1,'Preview touch does not scroll its containing page');
+  return metrics;
 }
 
 async function visiblePreview(page) {
-  // Bring the sandbox into view before attempting any frame-local input.
-  await page.locator(previewSelector).evaluate(node => node.scrollIntoView({ block:'center', behavior:'instant' }));
-  const frame = iframe(page);
-  await frame.locator('#ready').waitFor();
-  return frame;
+  await page.locator('[data-agent=board] svg').waitFor();
+  await page.locator('.agent-replay-body').evaluate(node => node.scrollIntoView({ block:'start', behavior:'instant' }));
 }
 
-async function generate(page, prompt) {
+async function submitAgent(page,prompt) {
+  const wait = page.waitForResponse(response => response.url().endsWith('/api/tactic-agent') && response.request().method() === 'POST');
+  await page.locator('[data-agent=input]').fill(prompt);
+  await page.locator('[data-agent=send]').click();
+  const response = await wait;
+  assert.equal(response.status(),200);
+  const data = await response.json();
+  assert.equal(data.status,'ready',JSON.stringify(data.issues || data.error));
+  await page.locator(`[data-agent=replay][data-version-id="${data.version.id}"]`).waitFor();
+  await visiblePreview(page);
+  return data;
+}
+
+async function generateLegacy(page, prompt) {
   const wait = page.waitForResponse(response => response.url().endsWith('/api/generate') && response.request().method() === 'POST');
   await page.getByLabel('你的战术需求').fill(prompt);
   await page.getByRole('button',{name:'生成战术应用'}).click();
@@ -201,7 +213,7 @@ async function download(page, filename) {
 }
 
 async function selectReplayFrame(view, button, activate) {
-  await view.locator('#ready').waitFor();
+  await view.locator('#ready,[data-agent=board] svg').first().waitFor();
   const title = await button.innerText();
   await button.scrollIntoViewIfNeeded();
   await activate(button);
@@ -210,12 +222,12 @@ async function selectReplayFrame(view, button, activate) {
 
 async function moveReplay(view, touch, exactDuration = 2) {
   const press = locator => touch ? locator.tap() : locator.click();
-  const clock = view.locator('#clock');
-  const range = view.locator('#time');
+  const clock = view.locator('#clock,[data-agent=time]');
+  const range = view.locator('#time,[data-agent=range]');
   const next = view.getByRole('button',{name:'前进 0.1 秒'});
   const previous = view.getByRole('button',{name:'后退 0.1 秒'});
-  const main = view.locator('#toggle');
-  const frames = view.locator('#frames button');
+  const main = view.locator('#toggle,[data-agent=play]');
+  const frames = view.locator('#frames button,[data-agent=frames] button');
   await selectReplayFrame(view, frames.first(), press);
   await press(next);
   await press(next);
@@ -225,23 +237,23 @@ async function moveReplay(view, touch, exactDuration = 2) {
   assert.match(await clock.innerText(), /^0\.1/);
   await selectReplayFrame(view, frames.last(), press);
   near(Number(await range.inputValue()),exactDuration,.002,'Last frame');
-  assert.equal(await view.locator('#possession').innerText(),'防守 4 号持球');
+  assert.equal(await view.locator('#possession,[data-agent=possession]').innerText(),'防守 4 号持球');
   await press(main);
   await eventually(async () => assert.ok(Number(await range.inputValue()) > .04));
   await press(main);
-  assert.equal(await main.innerText(),'播放');
+  assert.equal(await main.innerText(),await main.getAttribute('data-agent') ? '继续' : '播放');
   const paused = Number(await range.inputValue());
-  await view.locator('#time').evaluate(() => new Promise(resolve => setTimeout(resolve,90)));
+  await range.evaluate(() => new Promise(resolve => setTimeout(resolve,90)));
   near(Number(await range.inputValue()),paused,.002,'Paused');
   return { forward:.2, back:.1, last:exactDuration, replayedTo:paused, lastHolder:'d4' };
 }
-async function checkBasket(view, court) {
-  const goal = await view.locator('#court svg').evaluate(() => {
-    const { play } = JSON.parse(document.getElementById('play-data').textContent);
+async function checkBasket(view, court, agentPlay) {
+  const goal = await view.locator('#court svg,[data-agent=board] svg').evaluate((node,input) => {
+    const play = input ?? JSON.parse(document.getElementById('play-data').textContent).play;
     const shot = PL.resolveCourtAction(play.frames[1].actions[0],play);
     const rebound = PL.resolveCourtAction(play.frames[2].actions[0],play);
     return [shot.points.at(-1),rebound.points[0]];
-  });
+  },agentPlay);
   for (const [x,y] of goal) {
     const px = (9*x-38)/824*dimensions(court);
     const py = (5.6*y-31)/498*15;
@@ -249,13 +261,13 @@ async function checkBasket(view, court) {
     near(py,7.5,1e-6,'Shot/rebound hoop y');
   }
   const viaKeyboard = button => button.press('Enter');
-  const frames = view.locator('#frames button');
+  const frames = view.locator('#frames button,[data-agent=frames] button');
   await selectReplayFrame(view, frames.nth(1), viaKeyboard);
-  const shotRoute = view.locator('#court [data-action-kind="shot"]');
+  const shotRoute = view.locator(':is(#court,[data-agent=board]) [data-action-kind="shot"]');
   assert.equal(await shotRoute.count(), 1, 'Shot route is painted after selecting the shot frame');
   const end = (await shotRoute.getAttribute('data-action-end')).split(',').map(Number);
   await selectReplayFrame(view, frames.nth(2), viaKeyboard);
-  const reboundRoute = view.locator('#court [data-action-kind="rebound"]');
+  const reboundRoute = view.locator(':is(#court,[data-agent=board]) [data-action-kind="rebound"]');
   assert.equal(await reboundRoute.count(), 1, 'Rebound route is painted after selecting the rebound frame');
   const start = (await reboundRoute.getAttribute('data-action-start')).split(',').map(Number);
   for (const point of [end,start]) {
@@ -264,15 +276,15 @@ async function checkBasket(view, court) {
   }
   return { end,start };
 }
-async function flightSamples(view) {
-  return view.locator('#court svg').evaluate(() => {
-    const { play } = JSON.parse(document.getElementById('play-data').textContent);
+async function flightSamples(view, agentPlay) {
+  return view.locator('#court svg,[data-agent=board] svg').evaluate((node,input) => {
+    const play = input ?? JSON.parse(document.getElementById('play-data').textContent).play;
     const timeline = PL.makeTimeline(play);
     return [.4,.7,1,1.2,1.6,2].map(time => {
       const {frame} = timeline.at(time);
       return { time,id:frame.id,ball:frame.ball,flight:frame.flying ?? null };
     });
-  });
+  },agentPlay);
 }
 async function verifyAI(browser, modelRequests, replacement, proxy) {
   const context = await browser.newContext({ viewport:viewports.D, acceptDownloads:true });
@@ -281,71 +293,102 @@ async function verifyAI(browser, modelRequests, replacement, proxy) {
   try {
     await open(page,proxy.url,'generate');
     const priorPrompt = '旧版 F4 半场投篮和篮板';
-    const oldPlay = await generate(page,priorPrompt);
+    const oldPlay = await generateLegacy(page,priorPrompt);
     const legacyHtml = await download(page,'CB-T17-旧版.html');
     const oldDrawing = await courtMeasure(iframe(page).locator('#court svg'),true);
     assert.throws(() => assertCourt(oldDrawing,'half'), /Painted playing area ratio/);
     proxy.switchTo(replacement.url);
     await page.reload();
-    await iframe(page).locator('#ready').waitFor();
-    assert.equal(await page.getByLabel('你的战术需求').inputValue(),priorPrompt);
-    const restoredData = await page.evaluate(() => JSON.parse(localStorage.getItem('playlines-creator-v1')));
-    assert.deepEqual(restoredData.result.play,oldPlay);
-    await checkBasket(await visiblePreview(page),'half');
+    await page.waitForURL(url=>url.hash==='#agent');
+    const migrated = await page.evaluate(() => JSON.parse(localStorage.getItem('playlines-v1')).find(row=>row.importedCreatorResult));
+    assert.deepEqual(migrated.draft.frames,oldPlay.frames);
+    assert.deepEqual(migrated.draft.generation,{prompt:priorPrompt,source:'ai'});
+    await open(page,proxy.url,'editor?id='+migrated.id);
+    assertCourt(await courtMeasure(page.locator('.ed-court svg.pl-court')),'half');
+    await open(page,proxy.url,'agent');
+
+    // Use the deployed Agent protocol with a local model stand-in. Exercise both real tools
+    // separately from the frame-level shot/rebound fixtures below.
+    const reply = await submitAgent(page,'3号持球突破到禁区，分给外线的2号接球投三分。');
+    assert.deepEqual(reply.trace.tools.map(({name})=>name),['record_intent','check_tactic']);
+    assert.deepEqual(reply.version.play.frames.map(frame=>frame.ball),['o3','o3','o2',null]);
+    assertCourt(await courtMeasure(page.locator('[data-agent=board] svg')),'half');
+    assert.deepEqual(modelRequests.map(({ model }) => model), ['deepseek-flash','deepseek-flash','deepseek-flash']);
+
+    // V3 has no rebound event. Preserve F4's exact controlled timeline, including the
+    // checked defender rebound, and inject it only at the browser response boundary.
+    const fixtures = new Map([[priorPrompt,oldPlay]]);
+    for (const court of ['half','full']) {
+      const raw = fixedPlan(court);
+      const checked = checkTactic({ ...raw, mode:'create',
+        frames:raw.frames.map((frame,t)=>({...frame,id:'f'+t,t})) },{animation:true});
+      assert.ok(checked.passed,JSON.stringify(checked.issues));
+      fixtures.set(`新版 F4 ${court} 投篮和篮板`,checked.play);
+    }
+    await page.route('**/api/tactic-agent',route=>{
+      const {input,requestId,sessionId,stateRevision} = route.request().postDataJSON();
+      return route.fulfill({json:{
+        status:'ready', sessionId, requestId, stateRevision:stateRevision+1, stateToken:'controlled',
+        version:{id:'v-'+requestId,play:fixtures.get(input)}
+      }});
+    });
+    await page.locator('[data-agent-action=reset]').click();
+    const restored = await submitAgent(page,priorPrompt);
+    assert.deepEqual(restored.version.play,oldPlay);
+    await checkBasket(page,'half',oldPlay);
     const files = [{
-      kind:'half', sample:'旧记录重导', path:await download(page,'CB-T17-旧记录重导.html'),
-      play:oldPlay, flight:await flightSamples(iframe(page)),
+      kind:'half', sample:'旧记录帧经 Agent 重导', path:await download(page,'CB-T17-旧记录重导.html'),
+      play:oldPlay, flight:await flightSamples(page,oldPlay),
     }];
     for (const court of ['half','full']) {
       const prompt = `新版 F4 ${court} 投篮和篮板`;
-      await open(page,proxy.url,'generate');
-      const play = await generate(page,prompt);
+      await open(page,proxy.url,'agent');
+      await page.locator('[data-agent-action=reset]').click();
+      const {sessionId,version:{play}} = await submitAgent(page,prompt);
       assert.equal(play.court,court);
+      assert.deepEqual(play.frames.map(({ball})=>ball),['o1',null,'d4']);
       await page.reload();
-      assert.equal(await page.getByLabel('你的战术需求').inputValue(),prompt);
-      await iframe(page).locator('#ready').waitFor();
-      assert.match(await page.locator('.creator-result small').innerText(), /在线 AI 生成/);
-      const hoop = await checkBasket(await visiblePreview(page),court);
+      await visiblePreview(page);
+      assert.equal(await page.locator('.agent-thread .is-coach p').innerText(),prompt);
+      assert.equal(await page.locator('[data-agent-session]').getAttribute('data-agent-session'),sessionId);
+      const storageState = await context.storageState();
+      const hoop = await checkBasket(page,court,play);
       for (const [key,viewport] of Object.entries(previewViewports)) {
-        const check = await browser.newContext({ viewport, hasTouch:key !== 'D', isMobile:key !== 'D', acceptDownloads:true });
+        const check = await browser.newContext({ viewport, hasTouch:key !== 'D', isMobile:key !== 'D', acceptDownloads:true, storageState });
         const preview = await check.newPage();
         try {
-          await open(preview,proxy.url,'generate');
-          await preview.evaluate(data => localStorage.setItem('playlines-creator-v1',JSON.stringify(data)), { prompt, result:{ play,source:'ai',prompt } });
-          await preview.reload();
-          const frame = await visiblePreview(preview);
-          const drawn = assertCourt(await courtMeasure(frame.locator('#court svg')),court);
-          await roster(frame.locator('#court svg'));
-          const metrics = await frame.locator('.transport').evaluate(node =>
-            [...node.querySelectorAll('button,input')].map(element => [element.offsetWidth,element.offsetHeight]));
+          await open(preview,proxy.url,'agent');
+          await preview.locator('[data-agent-action=history]').click();
+          await preview.locator(`[data-agent-history="${sessionId}"]`).click();
+          await visiblePreview(preview);
+          const svg = preview.locator('[data-agent=board] svg');
+          const drawn = assertCourt(await courtMeasure(svg),court);
+          await roster(svg);
+          const metrics = await preview.locator('.agent-transport').evaluate(node =>
+            [...node.querySelectorAll('button,input,select')].map(element => [element.offsetWidth,element.offsetHeight]));
           if (key !== 'D') assert.ok(metrics.every(([width,height]) => width >= 44 && height >= 44), JSON.stringify(metrics));
           if (key === 'P') assert.ok(drawn.drawn[0] >= 330);
-          const shortLayout=shortLandscapes[key] ? await compactPreview(preview,frame,viewport) : undefined;
-          const interaction = await moveReplay(frame,key !== 'D',play.animationVersion ? 8 : 2);
+          const shortLayout=shortLandscapes[key] ? await compactPreview(preview) : undefined;
+          const interaction = await moveReplay(preview,key !== 'D',8);
+          await visiblePreview(preview);
           await screenshot(preview,`CB-T16-${court}-${key}.png`);
-          rows.push({ viewport:key,court,prompt,expected:`${dimensions(court)}:15; 0.1 秒步进; d4 篮板`,drawn,metrics,shortLayout,interaction,hoop,result:'PASS' });
+          rows.push({ viewport:key,court,prompt,source:'Agent 受控回包，真实 checkTactic 校验',expected:`${dimensions(court)}:15; 0.1 秒步进; d4 篮板`,drawn,metrics,shortLayout,interaction,hoop,result:'PASS' });
         } finally { await check.close(); }
       }
       files.push({
-        kind:court, sample:'新生成', path:await download(page,`CB-T17-${court}.html`),
-        play, flight:await flightSamples(iframe(page)),
+        kind:court, sample:'Agent 受控投篮与篮板', path:await download(page,`CB-T17-${court}.html`),
+        play, flight:await flightSamples(page,play),
       });
       await page.getByRole('button',{name:'在画板中编辑'}).click();
-      const draft = await page.evaluate(() => {
+      const row = await page.evaluate(() => {
         const id = new URLSearchParams(location.hash.split('?')[1]).get('id');
-        return PL.getDraft(id);
+        return JSON.parse(localStorage.getItem('playlines-v1')).find(row=>row.id===id);
       });
-      assert.deepEqual(draft.frames,play.frames);
-      assert.deepEqual(draft.generation,{prompt,source:'ai'});
+      assert.deepEqual(row.draft.frames,play.frames);
+      assert.equal(row.agentSessionId,sessionId);
       assertCourt(await courtMeasure(page.locator('.ed-court svg.pl-court')),court);
     }
-    await open(page,proxy.url,'generate');
-    await page.getByRole('button',{name:'查看离线示例'}).click();
-    await iframe(page).locator('#ready').waitFor();
-    assert.match(await page.locator('.creator-result small').innerText(), /离线示例/);
-    assertCourt(await courtMeasure(iframe(page).locator('#court svg')),'half');
-    assert.deepEqual(modelRequests.map(({ model }) => model), ['deepseek-flash','deepseek-flash','deepseek-flash']);
-    await resultFile('CB-T16.json',{points:['CB-T16.1','CB-T16.2','CB-T16.3'],result:'PASS', modelRequests, rows});
+    await resultFile('CB-T16.json',{points:['CB-T16.1','CB-T16.2','CB-T16.3'],result:'PASS', modelRequests, tools:reply.trace.tools, rows});
 
     const offlineRows = [];
     for (const sample of [...files,{ kind:'half', sample:'原版旧档', path:legacyHtml, play:oldPlay, legacy:true }]) {
@@ -392,8 +435,28 @@ try {
       let text = '';
       for await (const chunk of request) text += chunk;
       const { model,input } = JSON.parse(text);
-      seen.push({model,input});
-      response.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(upstreamResult(fixedPlan(input.includes(' full ') ? 'full' : 'half'))));
+      // The historical baseline used text input. V3 accepts tool calls and a live snapshot ID.
+      response.writeHead(200,{'content-type':'application/json'});
+      if (typeof input === 'string') {
+        seen.push({model,input});
+        return response.end(JSON.stringify(upstreamResult(fixedPlan('half'))));
+      }
+      const last = input.at(-1);
+      const state = JSON.parse(last.output ?? last.content);
+      const name = input.length===1 ? 'record_intent' : 'check_tactic';
+      const args = name==='record_intent' ? {operation:'create',claims:[
+        {id:'c1',value:{kind:'hold',actors:{player:'o3'}},source:{quote:'3号持球'}},
+        {id:'c2',value:{kind:'dribble',actors:{player:'o3'}},source:{quote:'3号持球突破到禁区'}},
+        {id:'c3',value:{kind:'pass',actors:{from:'o3',to:'o2'}},source:{quote:'3号持球突破到禁区，分给外线的2号接球投三分。'}},
+        {id:'c4',value:{kind:'shot',actors:{player:'o2'},finish:'three'},source:{quote:'2号接球投三分'}}
+      ]} : {snapshotId:state.snapshotId,plan:{court:'half',direction:'right',events:[
+        {id:'h',kind:'hold',actors:{player:'o3'}},
+        {id:'d',kind:'dribble',actors:{player:'o3'},zone:'paint',after:['h']},
+        {id:'p',kind:'pass',actors:{from:'o3',to:'o2'},after:['d']},
+        {id:'s',kind:'shot',actors:{player:'o2'},finish:'three',after:['p']}
+      ]}};
+      seen.push({model,name});
+      response.end(JSON.stringify({output:[{type:'function_call',name,call_id:'cb-'+seen.length,arguments:JSON.stringify(args)}]}));
     });
     closers.push(model.close);
     const baseline = await legacyCheckout();

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { normalizeEvents } from '../lib/agent-events.mjs';
 import { solveEvents } from '../lib/agent-solver.mjs';
 import { checkOpening } from '../lib/agent-opening.mjs';
 import { createTimeline } from '../lib/timeline-core.mjs';
@@ -88,6 +89,21 @@ function verifyOpening(frame) {
   }
 }
 for (const direction of ['right','left']) {
+  test('电梯门 · 单独描述的接球与传球落点同帧 · '+direction,()=>{
+    const proposal={...crossing(),direction};
+    const shot=proposal.events.pop();
+    proposal.events.push({id:'e6',kind:'receive',actors:{player:'o1'},after:['e5']},
+      {...shot,id:'e7',after:['e6']});
+    const {plan}=normalizeEvents(proposal);
+    const {draft,checks,eventFrames}=checked(plan);
+    assert.deepEqual(eventFrames.e5,eventFrames.e6);
+    assert.deepEqual(draft.frames.map(frame=>frame.ball),['o4','o4','o4','o1',null]);
+    assert.ok(checks.some(c=>c.rule==='geometry.elevator-gate'));
+    assert.ok(checks.some(c=>c.rule==='proof.receive' && c.actual.eventId==='e6'));
+    const malformed=solveEvents(proposal);
+    const invalid=checkTactic(malformed.draft,{animation:true,eventPlan:proposal,eventFrames:malformed.eventFrames});
+    assert.ok(invalid.issues.some(issue=>issue.rule==='proof.receive' && issue.frameId==='f5'));
+  });
   for (const relay of [false,true]) test('穿越后合拢再'+(relay?'分到底角':'接投')+' · '+direction,()=>{
     const plan={...crossing(relay),direction};
     const {draft,checks,eventFrames}=checked(plan);

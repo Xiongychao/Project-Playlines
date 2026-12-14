@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { createServer } from 'node:net';
-import { once } from 'node:events';
+import { makeAgentHttp } from '../lib/tactic-agent-http.mjs';
+import { localApp } from './court-host.mjs';
+import { checkTactic } from '../lib/tactic-agent-rules.mjs';
 import { pathToFileURL } from 'node:url';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchBrowser, eventually } from './playwright.mjs';
-import { mockModel } from './model-fixture.mjs';
+import { plan } from './model-fixture.mjs';
 import { assertCourt, courtMeasure } from './court-checks.mjs';
 
 const desktop = { width: 1440, height: 900 };
@@ -19,6 +19,7 @@ async function checkCourt(svg, minimumWidth) {
   const layout = await svg.evaluate((element) => {
     const box = element.getBoundingClientRect();
     const stage = element.parentElement.getBoundingClientRect();
+    const padding = parseFloat(getComputedStyle(element.parentElement).paddingBlockStart) || 0;
     const { x, y, width, height } = element.viewBox.baseVal;
     const transform = element.getScreenCTM();
     const corners = [[x, y], [x + width, y], [x + width, y + height], [x, y + height]]
@@ -26,16 +27,16 @@ async function checkCourt(svg, minimumWidth) {
     const scaleX = Math.hypot(transform.a, transform.b);
     const scaleY = Math.hypot(transform.c, transform.d);
     const root = element.ownerDocument.documentElement;
-    const input = element.ownerDocument.querySelector('.transport input');
+    const input = element.ownerDocument.querySelector('.transport input, .agent-transport input');
     return {
       width: width * scaleX,
       height: height * scaleY,
       scaleDifference: Math.abs(scaleX - scaleY) / Math.max(scaleX, scaleY),
       contained: corners.every(({ x: left, y: top }) =>
         left >= box.left - 1 && left <= box.right + 1 && top >= box.top - 1 && top <= box.bottom + 1),
-      heightDifference: Math.abs(stage.height - height * scaleY),
+      heightDifference: Math.abs(stage.height - 2*padding - height * scaleY),
       horizontalOverflow: root.scrollWidth - root.clientWidth,
-      touchTargets: [input, ...element.ownerDocument.querySelectorAll('.transport button')].map((control) => {
+      touchTargets: [input, ...element.ownerDocument.querySelectorAll('.transport button, .agent-transport button')].map((control) => {
         const rect = control.getBoundingClientRect();
         return { width: rect.width, height: rect.height };
       }),
@@ -55,38 +56,10 @@ function checkTouchTargets(layout) {
   }
 }
 
-async function checkPhoneIframe(page) {
-  const frames = await page.locator('.creator-result').evaluate((result) => {
-    const card = result.getBoundingClientRect();
-    const frame = result.querySelector('iframe').getBoundingClientRect();
-    const title = result.querySelector('h2').getBoundingClientRect();
-    const style = getComputedStyle(result);
-    const innerLeft = card.left + parseFloat(style.borderLeftWidth);
-    const innerRight = card.right - parseFloat(style.borderRightWidth);
-    return { frameLeft: frame.left - innerLeft, frameRight: innerRight - frame.right, titleLeft: title.left - innerLeft };
-  });
-  assert.ok(Math.abs(frames.frameLeft) <= 1 && Math.abs(frames.frameRight) <= 1, 'iframe spans both inner edges of the result card');
-  assert.ok(frames.titleLeft >= 12, 'result title retains its inset');
-}
-
 const prompt = '左侧底线反切，让进攻 2 号在近侧接到 1 号的回传。不做挡拆。';
 const seen = [];
-const model = await mockModel((request, body) => seen.push({ request: request.url, prompt: body.input }));
-const reservation = createServer().listen(0, '127.0.0.1');
-await once(reservation, 'listening');
-const port = reservation.address().port;
-await new Promise((resolve) => reservation.close(resolve));
-const base = `http://127.0.0.1:${port}`;
-const server = spawn(process.execPath, ['server.mjs'], {
-  cwd: new URL('..', import.meta.url),
-  env: {
-    ...process.env, PORT: String(port), HOST: '127.0.0.1',
-    PLAYLINES_AI_BASE_URL: model.url, PLAYLINES_AI_API_KEY: 'browser-test-only'
-  },
-  stdio: ['ignore', 'pipe', 'pipe']
-});
-const diagnostics = [];
-server.stderr.on('data', (chunk) => diagnostics.push(String(chunk)));
+const app = await localApp();
+const base = app.url;
 const temporary = await mkdtemp(join(tmpdir(), 'playlines-generation-'));
 let browser;
 try {
@@ -97,35 +70,47 @@ try {
   let page = await context.newPage();
   const issues = [];
   page.on('pageerror', (error) => issues.push(error.message));
-  await page.goto(base);
-  await page.getByRole('link', { name: 'AI 生成' }).click();
-  await page.getByLabel('你的战术需求').fill(prompt);
-  await page.getByRole('button', { name: '生成战术应用' }).click();
-  const frame = page.frameLocator('iframe[title="战术应用预览"]');
-  await frame.locator('#ready').waitFor();
-  const third = frame.getByRole('button', { name: '3 · 反切接球' });
-  await third.click();
-  await eventually(async () => {
-    assert.equal(await third.getAttribute('aria-pressed'), 'true');
-    assert.equal(await frame.locator('[data-player]').count(), 10);
-    assert.match(await frame.locator('#possession').innerText(), /2 号持球/);
-    assert.match(await frame.locator('#clock').innerText(), /8\.000 \/ 8\.000 s/);
+  assert.equal((await fetch(base+'/api/generate',{method:'POST'})).status,404);
+  for (const file of ['generator.js','generator.css']) assert.equal((await fetch(base+'/'+file)).status,404);
+  const missing=await makeAgentHttp()(new Request(base+'/api/tactic-agent',{method:'POST',
+    headers:{'content-type':'application/json'},body:JSON.stringify({sessionId:'case-missing',requestId:'r-missing',stateRevision:0,input:prompt})
+  }),{environment:{},fetcher:assert.fail});
+  assert.equal(missing.status,503);
+  assert.equal((await missing.json()).stage,'configuration');
+  const draft = plan();
+  const {play,passed,issues:errors} = checkTactic({ mode:'create', ...draft,
+    frames:draft.frames.map((frame,t)=>({...frame,id:'frame-'+t,t})) },{animation:true});
+  assert.ok(passed,JSON.stringify(errors));
+  await context.route('**/api/tactic-agent',route=>{
+    const body = route.request().postDataJSON();
+    seen.push(body.input);
+    return route.fulfill({json:{ sessionId:body.sessionId,requestId:body.requestId,stateRevision:1,stateToken:'fixture-state',
+      messages:[{role:'user',text:body.input}],status:'ready',version:{id:'origin',play} }});
   });
-  await frame.getByRole('button', { name: '后退 0.1 秒' }).click();
-  assert.match(await frame.locator('#clock').innerText(), /7\.900 \/ 8\.000 s/);
-  const desktopPreview = await checkCourt(frame.locator('#court svg'), 500);
-  if (screenshots) await page.locator('.creator-result').screenshot({ path: join(screenshots, 'ai-preview-1440.png') });
+  await page.goto(base);
+  await page.getByRole('link', { name:'战术 Agent' }).click();
+  await page.locator('[data-agent="input"]').fill(prompt);
+  await page.locator('[data-agent="send"]').click();
+  const third = page.getByRole('button', {name:'3 · 反切接球'});
+  await third.click();
+  assert.equal(await third.getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('.agent-board [data-player]').count(),10);
+  assert.match(await page.locator('[data-agent="possession"]').innerText(),/2 号持球/);
+  const clock = page.locator('[data-agent="time"]');
+  assert.equal(await clock.innerText(),'8.0 / 8.0 秒');
+  await page.getByRole('button',{name:'后退 0.1 秒'}).click();
+  assert.equal(await clock.innerText(),'7.9 / 8.0 秒');
+  const board = page.locator('.agent-board svg');
+  const desktopPreview = await checkCourt(board, 400);
+  if (screenshots) await page.locator('[data-agent="replay"]').screenshot({path:join(screenshots,'ai-preview-1440.png')});
   await page.setViewportSize(phone);
-  await checkPhoneIframe(page);
-  const phonePreview = await checkCourt(frame.locator('#court svg'), 330);
+  await board.evaluate(svg=>svg.scrollIntoView({block:'center'}));
+  const phonePreview = await checkCourt(board, 330);
   checkTouchTargets(phonePreview);
-  await page.locator('iframe[title="战术应用预览"]').evaluate(node => node.scrollIntoView({ block:'center' }));
-  const next = frame.getByRole('button', { name: '前进 0.1 秒' });
-  await next.scrollIntoViewIfNeeded();
-  await next.click();
-  await eventually(async () => assert.match(await frame.locator('#clock').innerText(), /8\.000 \/ 8\.000 s/));
-  if (screenshots) await page.locator('.creator-result').screenshot({ path: join(screenshots, 'ai-preview-390.png') });
-  assert.deepEqual(seen, [{ request: '/responses', prompt }]);
+  await page.getByRole('button',{name:'前进 0.1 秒'}).click();
+  assert.equal(await clock.innerText(),'8.0 / 8.0 秒');
+  if (screenshots) await page.locator('[data-agent="replay"]').screenshot({path:join(screenshots,'ai-preview-390.png')});
+  assert.deepEqual(seen,[prompt]);
   const downloaded = page.waitForEvent('download');
   await page.getByRole('button', { name: '下载 HTML' }).click();
   const archive = await downloaded;
@@ -156,25 +141,19 @@ try {
   await page.close();
   await context.setOffline(true);
   page = await context.newPage();
-  await page.goto(`${base}/#generate`);
-  assert.equal(await page.getByLabel('你的战术需求').inputValue(), prompt);
-  await page.frameLocator('iframe').getByRole('button', { name: '3 · 反切接球' }).click();
-  await page.getByRole('button', { name: '查看离线示例' }).click();
-  await page.frameLocator('iframe').getByRole('button', { name: '前进 0.1 秒' }).click();
-  assert.match(await page.locator('.creator-result small').innerText(), /离线示例/);
+  await page.goto(`${base}/#agent`);
+  await page.getByRole('button',{name:'历史会话'}).click();
+  await page.locator('[data-agent-history]').filter({hasText:prompt}).click();
+  await page.getByRole('button', { name:'3 · 反切接球' }).click();
+  await page.getByRole('button', { name:'后退 0.1 秒' }).click();
+  assert.equal(await page.locator('[data-agent="time"]').innerText(),'7.9 / 8.0 秒');
+  assert.deepEqual(seen,[prompt]);
   assert.deepEqual(issues, []);
   const measured = ({ width, height }) => `${width.toFixed(1)} × ${height.toFixed(1)} px`;
   console.log(`AI preview desktop ${measured(desktopPreview)}, phone ${measured(phonePreview)}. Offline HTML desktop ${measured(desktopExport)}, phone ${measured(phoneExport)}.`);
-  console.log('PASS — fresh prompt, real server with model test double, sandbox interaction, standalone HTML, editor import, offline reopen, labeled example');
-} catch (error) {
-  if (diagnostics.length) console.error(diagnostics.join(''));
-  throw error;
+  console.log('PASS — controlled Agent response, replay, offline HTML, editor import and offline history recovery.');
 } finally {
   await browser?.close();
-  if (server.exitCode === null) {
-    server.kill();
-    await once(server, 'exit');
-  }
-  await model.close();
+  await app.close();
   await rm(temporary, { recursive: true, force: true });
 }

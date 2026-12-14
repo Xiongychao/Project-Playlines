@@ -35,6 +35,22 @@
     const safeStyle = getComputedStyle(probe);
     const pageScroll = one('.page-scroll');
     const scroll = pageScroll && /auto|scroll/.test(getComputedStyle(pageScroll).overflowY) ? pageScroll.scrollTop : scrollY;
+    const safe = ['top','right','bottom','left'].map(side=>parseFloat(safeStyle.getPropertyValue('padding-'+side)));
+    // A lesson card may be taller than the rotated Safari viewport. Measure the
+    // actual tappable portion without scrolling it or mutating the layout.
+    const card = item => {
+      const bounds = box(item);
+      const entry = {route:item.getAttribute('href'),box:bounds};
+      if (!bounds) return entry;
+      const [x,y,width,height] = bounds;
+      const left = Math.max(x,vv.offsetLeft+safe[3]), top = Math.max(y,vv.offsetTop+safe[0]);
+      const right = Math.min(x+width,vv.offsetLeft+vv.width-safe[1]), bottom = Math.min(y+height,vv.offsetTop+vv.height-safe[2]);
+      if (right-left>=44 && bottom-top>=44) {
+        const point = [(left+right)/2,(top+bottom)/2];
+        if (item.contains(document.elementFromPoint(...point))) entry.tap = point;
+      }
+      return entry;
+    };
     let blank = null;
     const fieldBox = box(field);
     if (actor && fieldBox) {
@@ -54,13 +70,13 @@
       title:one('#main h1')?.textContent.trim() ?? null,
       orientation:matchMedia('(orientation:landscape)').matches ? 'landscape' : 'portrait',
       viewport:[vv.offsetLeft,vv.offsetTop,vv.width,vv.height], layout:[innerWidth,innerHeight],
-      safe:['top','right','bottom','left'].map(side=>parseFloat(safeStyle.getPropertyValue('padding-'+side))),
+      safe,
       scroll, documentScroll:scrollY, documentHeight:document.documentElement.scrollHeight,
       overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth,
       teachingFilter:selected('[aria-label="教学侧重点"] [aria-pressed="true"]'),
       personalFilter:selected('[aria-label="战术状态"] [aria-pressed="true"]'),
       search:one('input[data-field="q"]')?.value ?? null,
-      list:[...document.querySelectorAll('a.card-open')].map(item=>({route:item.getAttribute('href'),box:box(item)})),
+      list:[...document.querySelectorAll('a.card-open')].map(card),
       back:control('[data-nav-back]'),home:control('[data-nav-home]'),
       court:area, field:fieldBox, nav:box(one('.page-navigation')), controls:box(one('.pl-controls')),
       t:one('[data-ui="range"]')?.value ?? null, next:control('[data-command="next-step"]'), animated:!!one('.pl-present'),

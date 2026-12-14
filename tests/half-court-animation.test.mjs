@@ -4,9 +4,8 @@ import { loadHalfCourtCatalog } from '../lib/half-court-catalog.mjs';
 import { animationFingerprint, animationPreflight, confirmAnimationIssue, makeAnimationOpening, validateAnimation } from '../lib/animation-rules.mjs';
 import { compileScreenDrill } from '../lib/screen-drill.mjs';
 import { createTimeline, projectCourtPoint, unprojectCourtPoint } from '../lib/timeline-core.mjs';
-import { generatePlan } from '../lib/generation.mjs';
 import { checkTactic } from '../lib/tactic-agent-rules.mjs';
-import { plan, upstreamResult } from './model-fixture.mjs';
+import { plan } from './model-fixture.mjs';
 
 const catalog = await loadHalfCourtCatalog();
 const lesson = id=>structuredClone(catalog.plays.find(play=>play.displayNumber===id));
@@ -120,7 +119,7 @@ test('HC-08 tests six different coverages, four finish pairings and an empty exc
   assert.equal(tracks.size,6);
 });
 
-test('HC-10 and HC-11 use same trajectory guard for direct generation, Agent candidates and saved content',async()=>{
+test('HC-10 and HC-11 use same trajectory guard for Agent candidates, corrected drafts and saved content',async()=>{
   const raw=plan();
   const correct=structuredClone(raw);
   for(const frame of raw.frames) frame.positions.d2={x:58.4,y:61};
@@ -128,41 +127,26 @@ test('HC-10 and HC-11 use same trajectory guard for direct generation, Agent can
   const response=checkTactic(proposal,{animation:true});
   assert.equal(response.passed,false);
   assert.ok(response.issues.some(item=>item.code==='trajectory.overlap'&&item.actors.includes('d2')));
-  const requests=[];
-  const generated=await generatePlan('半场，1 号传给 2 号', {
-    environment:{PLAYLINES_AI_API_KEY:'fixture'},
-    fetcher:async(_,{body,signal})=>{
-      requests.push({body:JSON.parse(body),signal});
-      return Response.json(upstreamResult(requests.length===1?raw:correct));
-    }
-  });
-  assert.equal(requests.length,2);
-  assert.equal(requests[0].signal,requests[1].signal);
-  assert.equal(JSON.parse(requests[1].body.input).validation.code,'trajectory.overlap');
+  const checked=checkTactic({mode:'create',...correct,frames:correct.frames.map((frame,index)=>({...frame,id:'guard-'+index,t:index}))},{animation:true});
+  assert.ok(checked.passed,JSON.stringify(checked.issues));
+  const generated=checked.play;
   generated.frames[1].ball='o2';
   assert.ok(issue(generated,'ball.unexplained_transfer'));
 });
 
 test('HC-10 reports the same carrier, receiver and time for an unexplained transfer across entry points',async()=>{
   const raw=plan();
-  const valid=await generatePlan('半场底线反切',{
-    environment:{PLAYLINES_AI_API_KEY:'fixture'},fetcher:()=>Response.json(upstreamResult(raw))
-  });
+  const {play:valid}=checkTactic({mode:'create',...raw,frames:raw.frames.map((frame,index)=>({...frame,id:'valid-'+index,t:index}))},{animation:true});
   const altered=structuredClone(valid);
   altered.frames.at(-1).actions=[];
   delete altered.frames.at(-1).ballEvent;
   const manual=validateAnimation(altered).issues.find(item=>item.code==='ball.unexplained_transfer');
   const invalid=structuredClone(raw);
   invalid.frames.at(-1).actions=[];
-  let direct;
-  await assert.rejects(generatePlan('半场底线反切',{
-    environment:{PLAYLINES_AI_API_KEY:'fixture'},fetcher:()=>Response.json(upstreamResult(invalid))
-  }),error=>{direct=error.issue;return error.status===502;});
   const agent=checkTactic({mode:'create',...invalid,frames:invalid.frames.map((frame,index)=>({...frame,id:`wrong-${index}`,t:index}))},
     {animation:true,requirements:{requiredActions:[{kind:'pass',player:'o1',target:'o2'}]}}).issues[0];
   const signature=({rule,code,actors,timeMs,branch})=>({rule,code,actors,timeMs,branch});
   assert.deepEqual(signature(agent),signature(manual));
-  assert.deepEqual(signature(direct),signature(manual));
   assert.equal(agent.frameId,'wrong-2');
   assert.deepEqual(signature(manual),{rule:'R08',code:'ball.unexplained_transfer',actors:['o1','o2'],timeMs:8000,branch:'main'});
 });

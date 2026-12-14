@@ -11,7 +11,7 @@ const designFile = 'docs/Playlines 教练战术 Agent 产品与技术设计 v1.0
 const [prd, spec, design] = await Promise.all([prdFile, specFile, designFile].map((file) => readFile(join(root, file), 'utf8')));
 const environmentNames = { S:'服务端', D:'桌面 Chrome', I:'iPhone Safari 实机', A:'Android Chrome 实机', P:'公开 Chrome 无痕', G:'构建与回归' };
 const checks = {
-  '01':['entry','input_send','return','status_pending','status_history','status_question','status_result','legacy_entry'],
+  '01':['entry','input_send','return','status_pending','status_history','status_question','status_result','single_agent_entry'],
   '02':['empty','whitespace','duplicate_click','pending_keeps_old_result'],
   '03':['direct','frame_count','screen','right_drive_manual','pass_and_shot','no_o1_shot'],
   '04':['one_question','choices_and_free_text','inherit_court_and_roles','receiver_o5'],
@@ -46,13 +46,13 @@ const checks = {
   '33':['undeclared_tool','invalid_arguments','out_of_phase','unauthorized_read','rate_or_concurrency','quota_recovery'],
   '34':['deadline_config','hosting_hard_timeout','server_env_only','scan_build_source_evidence'],
   '35':['real_search_repair','no_search_repair','summary_matches','timing_and_status'],
-  '36':['offline_label','model_error_visible','no_fixture_fallback'],
+  '36':['retired_route_redirect','model_error_visible','no_fixture_fallback'],
   '37':['public_no_login','fresh_f6','clarification','answer','real_tool_chain','shots_and_possession','replay','step_point_one','suffix_revision','compare','refresh','save_reopen'],
   '38':['touch_input','answer','play','suffix_revision','refresh','same_session_rotation','control_size','horizontal_overflow'],
-  '39':['build','worker','node_tests','direct_generation','example','missing_model','preview','html_download','local_records'],
+  '39':['build','worker','node_tests','retired_endpoint','source_label','missing_model','preview','html_download','local_records'],
   '40':['a01_a51','a48_manual'],
   '41':['competition','court','player_shared'],
-  '42':['navigation_regression','agent_entry','return_to_generate','browser_back','session_retained'],
+  '42':['navigation_regression','agent_entry','return_to_home','browser_back','session_retained'],
   '43':['public_home','public_dev','accessible_source','deployed_build','same_candidate'],
   '44':['coverage','unique_records','evidence_openable','source_to_build_to_release'],
 };

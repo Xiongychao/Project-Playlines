@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { normalizePlan } from '../lib/generation.mjs';
 import { eventually, launchBrowser } from './playwright.mjs';
 import { plan } from './model-fixture.mjs';
@@ -130,7 +131,7 @@ function blocked(caseId, variantId, checkpointId, expected, reason) {
 }
 
 async function enter(page) {
-  await page.goto(new URL('#generate', origin).href);
+  await page.goto(new URL('#personal', origin).href);
   await hit(page.getByRole('link',{ name:'战术 Agent',exact:true }));
   await navHash(page,'#agent');
   await page.getByRole('heading',{ name:'教练战术 Agent', exact:true }).waitFor();
@@ -362,11 +363,11 @@ async function attachFake(context) {
 async function controlled(page, context) {
   const { seen,pending,releaseAll } = await attachFake(context);
   try {
-    await record(page,'TA-T01','controlled-workspace','entry-states','从旧入口进入，能看到处理、上一版、待答和通过状态，也能返回',async shot => {
+    await record(page,'TA-T01','controlled-workspace','entry-states','从首页进入，能看到处理、上一版、待答和通过状态，也能返回',async shot => {
       await enter(page);
       assert.ok(await part(page,'input').isVisible());
       assert.ok(await part(page,'send').isVisible());
-      assert.ok(await page.getByRole('button',{ name:'返回 AI 生成',exact:true }).isVisible());
+      assert.ok(await page.getByRole('button',{ name:'返回我的战术',exact:true }).isVisible());
       await send(page,f1);
       const original = await outcome(page,'ready');
       assert.match(await part(page,'status').innerText(),/校验通过/);
@@ -396,14 +397,14 @@ async function controlled(page, context) {
       assert.equal(await action(page,'answer').count(),2);
       assert.equal(await action(page,'version').count(),2);
       await shot('question-and-two-versions');
-      await hit(page.getByRole('button',{ name:'返回 AI 生成',exact:true }));
-      await navHash(page,'#generate');
-      assert.ok(await page.getByRole('button',{ name:'查看离线示例',exact:true }).isVisible());
+      await hit(page.getByRole('button',{ name:'返回我的战术',exact:true }));
+      await navHash(page,'#personal');
+      assert.ok(await page.getByRole('link',{ name:'战术 Agent',exact:true }).isVisible());
       await page.evaluate(() => history.forward());
       await navHash(page,'#agent');
       assert.equal(await page.locator('[data-question-id]').getAttribute('data-question-id'),awaiting.question.id);
       await reset(page);
-      return { ready:true,pendingStep:.1,questionId:awaiting.question.id,replayVersions:2,legacyEntryAvailable:true };
+      return { ready:true,pendingStep:.1,questionId:awaiting.question.id,replayVersions:2,singleAgentEntry:true };
     });
     const priorRequests = seen.length;
     for (const [label,text] of [['empty',''],['whitespace','  ']]) {
@@ -580,20 +581,18 @@ async function controlled(page, context) {
       assert.notEqual(result.old.id,result.next.id);
       return result;
     });
-    await record(page,'TA-T36','controlled-offline-and-failed-online','distinct-source','离线示例标识明确，在线 Agent 失败不展示为在线结果',async shot => {
+    await record(page,'TA-T36','controlled-offline-and-failed-online','distinct-source','旧书签直达 Agent，在线失败不显示伪结果',async shot => {
       await page.goto(new URL('#generate',origin).href);
-      await hit(page.getByRole('button',{ name:'查看离线示例',exact:true }));
-      const label = await page.locator('.creator-result small').innerText();
-      assert.match(label,/离线示例/);
-      await shot('offline-example');
-      await hit(page.getByRole('link',{ name:'战术 Agent',exact:true }));
+      await navHash(page,'#agent');
+      assert.equal(await page.locator('.creator-result,[data-example]').count(),0);
+      await shot('redirect-to-agent');
       await reset(page);
       await send(page,'受控网络：模拟没有在线结果');
       const failed = await outcome(page,'failed');
       assert.equal(failed.current,null);
       assert.equal(await part(page,'board').count(),0);
       assert.match(await part(page,'status').innerText(),/网络/);
-      return { label, failure:failed.notice.message, availableOnlineVersion:false };
+      return { redirect:true, failure:failed.notice.message, availableOnlineVersion:false };
     });
   } finally { releaseAll(); }
 }
@@ -605,24 +604,21 @@ async function desktop(page, context) {
     assert.ok(await part(page,'send').isVisible());
     const entry = page.url();
     await page.locator('[data-nav-back]').click();
-    await navHash(page,'#generate');
-    assert.ok(await page.getByRole('button',{ name:'查看离线示例' }).isVisible());
+    await navHash(page,'#personal');
+    assert.ok(await page.getByRole('link',{ name:'战术 Agent' }).isVisible());
     await page.evaluate(() => history.forward());
     await navHash(page,'#agent');
     assert.equal(page.url(),entry);
     return { entry, reopened:page.url() };
   });
-  await record(page,'TA-T42','history','back-from-original-entry','从 Agent 回到旧入口后，浏览器后退恢复同一会话和草稿',async () => {
+  await record(page,'TA-T42','history','back-from-original-entry','从 Agent 回到首页后，浏览器后退恢复同一会话和草稿',async () => {
     const draft = '浏览器历史验收：保留这句未提交的指令';
     await part(page,'input').fill(draft);
     const sessionId = (await saved(page)).sessionId;
-    if (await action(page,'history').count()) {
-      await hit(page.getByRole('link',{name:'首页',exact:true}));
-      await hit(page.getByRole('link',{name:'单次 AI 生成',exact:true}));
-    } else await hit(page.getByRole('link',{ name:'AI 生成',exact:true }));
-    await navHash(page,'#generate');
-    assert.ok(await page.getByRole('button',{ name:'查看离线示例' }).isVisible());
-    await page.evaluate(steps => history.go(steps), await page.getByRole('link',{name:'AI 生成',exact:true}).count() ? -1 : -2);
+    await hit(page.locator('.page-navigation [data-nav-home]'));
+    await navHash(page,'#personal');
+    assert.equal(await page.locator('a[href="#generate"]').count(),0);
+    await page.goBack();
     await navHash(page,'#agent');
     assert.equal(await part(page,'input').inputValue(),draft);
     assert.equal((await saved(page)).sessionId,sessionId);
@@ -850,6 +846,28 @@ async function desktop(page, context) {
 
 }
 
+async function verifyDownload(page,version,name) {
+  assert.equal(await action(page,'version').filter({has:page.locator('b')}).and(page.locator('[aria-pressed=true]')).getAttribute('data-value'),version.id);
+  const pending=page.waitForEvent('download',{timeout:20000});
+  await hit(action(page,'download'));
+  const file=await pending;
+  const archive=join(output,name+'.html');
+  await file.saveAs(archive);
+  const offline=await page.context().browser().newContext({offline:true,viewport});
+  try {
+    const local=await offline.newPage();
+    await local.goto(pathToFileURL(archive).href);
+    await local.locator('#ready').waitFor();
+    const data=await local.locator('#play-data').evaluate(el=>JSON.parse(el.textContent));
+    assert.deepEqual(data,{source:'ai',play:version.play});
+    assert.equal(await local.locator('#court [data-player]').count(),10);
+    await local.locator('#next').click();
+    assert.equal(Number(await local.locator('#time').inputValue()),.1);
+    await local.screenshot({path:join(output,name+'.png'),fullPage:true});
+    return {file:name+'.html',screenshot:name+'.png',frames:data.play.frames.length,version:version.id,offlineStep:.1};
+  } finally { await offline.close(); }
+}
+
 async function production(page) {
   const input = process.env.PLAYLINES_TA_F6;
   const answer = process.env.PLAYLINES_TA_F6_ANSWER;
@@ -874,13 +892,15 @@ async function production(page) {
     const secondRoles = verifyRoles(next.current.play,secondReceiver);
     const comparison = await verifyCompare(page,first,next,anchor);
     await shot('previous-anchor-step');
+    const previousFile = await verifyDownload(page,first,'original');
     await hit(action(page,'version').filter({ hasText:'当前版本' }));
     await page.reload();
     assert.deepEqual((await saved(page)).current.play,next.current.play);
     await shot('current-after-reload');
+    const currentFile = await verifyDownload(page,next.current,'revised');
     const personal = await saveVersion(page,next.current);
     return { input,answer,revision,question:asked.question,questionTrace:evidenceTrace(asked.trace),answerTrace:evidenceTrace(answered.trace),
-      revisionTrace:evidenceTrace(next.trace),firstRoles,secondRoles,playback,comparison,personal };
+      revisionTrace:evidenceTrace(next.trace),firstRoles,secondRoles,playback,comparison,personal,previousFile,currentFile };
   });
 }
 
@@ -918,6 +938,7 @@ try {
   const page = await context.newPage();
   observeRequests(page);
   page.setDefaultTimeout(10_000);
+  if (environment === 'P') page.setDefaultNavigationTimeout(60000);
   if (mode === 'controlled') await controlled(page,context);
   else if (environment === 'P') await production(page);
   else await desktop(page,context);

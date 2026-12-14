@@ -80,12 +80,12 @@ async function setupCancel(ctx) {
   const destinations={
     personal:['personal','返回我的战术'],
     teaching:['teaching','返回教学库'],
-    generate:['generate','返回 AI 生成'],
+    agent:['agent','返回战术 Agent'],
     'personal-player':['player?id=qa-pnr','返回战术回放'],
     'teaching-player':['player?id=roll','返回教学回放'],
     legend:['legend','返回场上标识'],
   };
-  const sources=ctx.mobile?['personal','teaching','generate']:Object.keys(destinations);
+  const sources=ctx.mobile?['personal','teaching','agent']:Object.keys(destinations);
   const samples=[];
   for (const source of sources) {
     const [route,label]=destinations[source];
@@ -95,7 +95,7 @@ async function setupCancel(ctx) {
       const state=await captureSourceState(page,source);
       const original=await rows(page);
       for (const method of ['button','Escape']) {
-        await press(page.locator('a.top-new'),ctx.mobile);
+        await press(page.locator('a.top-new:visible, .page-mobile-tools a:visible'),ctx.mobile);
         await dialog(page,'开始画战术').waitFor();
         const before=await historyLength(page);
         if (method==='button') await press(dialog(page,'开始画战术').getByRole('button',{name:'取消新建'}),ctx.mobile);
@@ -108,7 +108,7 @@ async function setupCancel(ctx) {
         if (!ctx.mobile) assert.equal(focus,true,'Closing setup returns its trigger’s keyboard focus');
         samples.push({source,method,url:page.url(),state,focus});
       }
-      await press(page.locator('a.top-new'),ctx.mobile);
+      await press(page.locator('a.top-new:visible, .page-mobile-tools a:visible'),ctx.mobile);
       await press(ed(page,'begin'),ctx.mobile);
       assert.equal((await back(page).innerText()).trim(),label);
       await press(back(page),ctx.mobile);
@@ -134,8 +134,8 @@ async function setupCancel(ctx) {
 async function captureSourceState(page, source) {
   if (source==='personal' || source==='teaching') {
     await field(page,'q').fill(source==='personal'?'验收挡拆':'挡拆');
-  } else if (source==='generate') {
-    await page.getByLabel('你的战术需求').fill('保留新建前的输入');
+  } else if (source==='agent') {
+    await page.getByLabel('你的战术指令').fill('保留新建前的输入');
   } else if (source.endsWith('player')) {
     await page.locator('[data-ui="range"]').fill('1.3');
   }
@@ -144,7 +144,7 @@ async function captureSourceState(page, source) {
 
 async function readSourceState(page,source) {
   if (source==='personal' || source==='teaching') return field(page,'q').inputValue();
-  if (source==='generate') return page.getByLabel('你的战术需求').inputValue();
+  if (source==='agent') return page.getByLabel('你的战术指令').inputValue();
   if (source.endsWith('player')) return page.locator('[data-ui="range"]').inputValue();
   return visibleTitle(page);
 }
@@ -154,10 +154,10 @@ async function formalSave(ctx) {
   try {
     await page.goto(routeURL(ctx.origin,'personal'));
     await field(page,'q').fill('验收空切');
-    const start=ctx.mode==='P'?'generate':'teaching';
-    await press(page.locator(start==='generate'?'a.creator-button':'nav a[href="#teaching"]').first(),ctx.mobile);
+    const start=ctx.mode==='P'?'agent':'teaching';
+    await press(page.locator(start==='agent'?'a.agent-entry-button':'nav a[href="#teaching"]').first(),ctx.mobile);
     await ready(page,start);
-    await press(page.locator('a.top-new'),ctx.mobile);
+    await press(page.locator('a.top-new:visible, .page-mobile-tools a:visible'),ctx.mobile);
     await press(ed(page,'begin'),ctx.mobile);
     const created=id(page);
     await press(ed(page,'fill'),ctx.mobile);

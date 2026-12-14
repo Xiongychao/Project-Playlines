@@ -6,7 +6,7 @@ const revision = await build();
 const assetText = await Promise.all(builtFiles.map(async (file) => [file, await readFile(new URL(file, output), 'utf8')]));
 const agentCatalog = JSON.parse(await readFile(new URL(agentCatalogFile, output), 'utf8'));
 const moduleFiles = ['timeline-core.mjs', 'animation-rules.mjs', 'screen-drill.mjs',
-  'animation-template-compiler.mjs','generation-template.mjs','generation.mjs','generation-http.mjs', ...agentModuleNames];
+  'animation-template-compiler.mjs','generation-template.mjs','generation.mjs', ...agentModuleNames];
 const workerModules = await Promise.all(moduleFiles.map(async (file, index) => {
   const original = await readFile(new URL(`../lib/${file}`, import.meta.url), 'utf8');
   const names = [];
@@ -24,7 +24,6 @@ const workerModules = await Promise.all(moduleFiles.map(async (file, index) => {
 const server = new URL('server/', output);
 await mkdir(server, { recursive: true });
 const program = `${workerModules.join('\n')}
-const { generationHttp } = workerModule${moduleFiles.indexOf('generation-http.mjs')};
 const { tacticAgentHttp } = workerModule${moduleFiles.indexOf('tactic-agent-http.mjs')};
 const assets = ${JSON.stringify(Object.fromEntries(assetText))};
 const agentCatalog = ${JSON.stringify(agentCatalog)};
@@ -33,12 +32,6 @@ const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 
 export default {
   async fetch(request, environment) {
     const path = new URL(request.url).pathname;
-    if (path === '/api/generate') {
-      return generationHttp(request, {
-        environment, templates:agentCatalog.templates,
-        address: request.headers.get('cf-connecting-ip') || 'anonymous'
-      });
-    }
     if (path === '/api/tactic-agent') {
       return tacticAgentHttp(request, {
         environment:{PLAYLINES_AGENT_HARNESS:'v3',...environment}, catalog: agentCatalog,

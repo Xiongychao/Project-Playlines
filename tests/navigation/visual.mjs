@@ -9,6 +9,7 @@ import { sampleRecords, seed } from './fixtures.mjs';
 const sizes = { D: [1440, 900], P: [390, 844], L: [844, 390], S: [320, 568] };
 const title = '验收长标题｜从后场推进到弱侧空切再掩护接球攻击的连续轮转战术';
 const details = [
+  { id:'agent', route:'#agent', back:'返回我的战术' },
   { id:'teaching', route:'#player?id=roll', back:'返回教学库' },
   { id:'personal', route:'#player?id=qa-pnr', back:'返回我的战术' },
   { id:'editor', route:'#editor?id=qa-pnr', back:'返回我的战术' },
@@ -213,7 +214,7 @@ export async function runVisualNavigation({ origin, output, browser:shared } = {
       };
       try {
         const top = [];
-        for (const [file,route,heading] of [['home','#personal','我的战术'],['teaching-list','#teaching','教学库'],['generator','#generate','AI 生成战术']]) {
+        for (const [file,route,heading] of [['home','#personal','我的战术'],['teaching-list','#teaching','教学库']]) {
           await page.goto(new URL(route,origin).href);
           await page.getByRole('heading',{name:heading,exact:true}).waitFor();
           top.push(await inspect(file));

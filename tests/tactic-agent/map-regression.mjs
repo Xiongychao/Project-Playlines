@@ -26,8 +26,8 @@ const gen = commands.get('gen');
 if (gen) {
   const output = await read(gen.log);
   for (const [checkpoint, expected] of Object.entries({
-    direct_generation:'原文字生成入口及接口可用', example:'离线示例有标记并可播放', missing_model:'无模型时正确提示',
-    preview:'桌面及手机都能打开旧预览', html_download:'独立 HTML 下载后仍可播放', local_records:'需求和新战术可从本机恢复',
+    retired_endpoint:'旧生成接口和页面资产已下线', source_label:'下载文件注明来源并且可断网播放', missing_model:'无模型时正确提示',
+    preview:'桌面和手机均能在 Agent 中预览', html_download:'独立 HTML 下载后仍可播放', local_records:'需求和新战术可从本机恢复',
   })) add('TA-T39', checkpoint, expected, { command:gen.command, exit:gen.code, log:output.trim() }, gen.code === 0 ? 'PASS' : 'FAIL', [gen.log]);
 }
 const prd = commands.get('prd');

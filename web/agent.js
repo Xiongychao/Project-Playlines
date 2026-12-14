@@ -219,7 +219,8 @@
         </div></header>
       <div class="agent-workbench">
         <section class="agent-panel panel" aria-labelledby="agent-conversation">
-          <div class="agent-panel-head"><h2 id="agent-conversation" data-agent="conversation-title">新会话</h2></div>
+          <div class="agent-panel-head"><h2 id="agent-conversation" data-agent="conversation-title">新会话</h2>
+            <button class="btn ghost" type="button" data-agent-action="delete" hidden>${PL.icon('trash',16)}删除会话</button></div>
           <ol class="agent-thread" data-agent="messages" aria-label="对话记录"></ol>
           <div data-agent="question"></div>
           <form class="agent-composer">
@@ -244,12 +245,14 @@
     const input = part('input');
     const workspace = host.querySelector('.agent-page');
     const stopControl = host.querySelector('[data-agent-action="stop"]');
+    const deleteControl = host.querySelector('[data-agent-action="delete"]');
     const versions = () => [state.current, state.previous, ...(state.versions || [])].filter((version, index, all) =>
       isVersion(version) && all.findIndex(item => item?.id === version.id) === index);
     const selectedVersion = () => versions().find(version => version.id === state.view.versionId) || state.current;
     const selectedFrame = () => selectedVersion()?.play.frames.find(frame => frame.id === state.view.frameId);
 
     function persist() {
+      deleteControl.hidden = !hasContent(state);
       if (!hasContent(state)) return;
       try {
         const key = sessionKey(state.sessionId);
@@ -293,6 +296,7 @@
     }
 
     function renderConversation() {
+      deleteControl.hidden = !hasContent(state);
       workspace.dataset.agentSession = state.sessionId;
       part('conversation-title').textContent = resumed ? '继续会话' :
         state.messages.length || state.question || state.current ? '当前会话' : '新会话';
@@ -422,7 +426,11 @@
         const label = item.id === state.current.id ? '当前版本' : item.id === state.previous?.id ? '上一版本' : '历史版本';
         return `<button type="button" class="btn" data-agent-action="version" data-value="${esc(item.id)}" aria-pressed="${item.id === version.id}"><b>${label} · ${esc(item.play.title)}</b><small>${esc(playedOutcome(item.play))}</small></button>`;
       }).join('')}</div>
-      <p class="agent-version-meta">${esc(courtName(play))} · ${play.frames.length} 帧</p>
+      <div class="agent-row agent-version-info">
+        <p class="agent-version-meta">${esc(courtName(play))} · ${play.frames.length} 帧</p>
+        <button type="button" class="btn" data-agent-action="download">${PL.icon('download',16)}<span>下载 HTML</span></button>
+      </div>
+      <p class="agent-download-status" data-agent="download-status" role="status"></p>
       <div class="agent-replay-body"><div class="agent-board" data-agent="board" role="img" aria-label="战术球场" style="--agent-court-ratio:${aspectRatio}"></div>
         <div class="agent-transport">
           <label><span class="sr-only">演示进度</span><input type="range" min="0" step="0.001" max="${timeline.duration}" data-agent="range"><output data-agent="time"></output></label>
@@ -466,6 +474,40 @@
       if (anchor && version.play.frames.some(frame => frame.id === anchor)) chooseFrame(anchor);
       else { renderAnchor(); persist(); }
       part('replay').querySelector(`[data-agent-action="version"][data-value="${CSS.escape(id)}"]`)?.focus({ preventScroll:true });
+    }
+
+    async function downloadVersion(button) {
+      const version = selectedVersion();
+      if (!version || button.disabled || disposed || documentLeaving) return;
+      const notice = part('download-status');
+      const label = button.querySelector('span');
+      // Switching versions/sessions replaces the controls, even if the user switches back.
+      let canceled = false;
+      const cancel = () => { canceled = true; };
+      const current = () => !disposed && !documentLeaving && !canceled &&
+        button.isConnected && selectedVersion() === version;
+      window.addEventListener('pagehide', cancel);
+      notice.textContent = '';
+      button.disabled = true;
+      button.setAttribute('aria-busy','true');
+      label.textContent = '准备中…';
+      try {
+        // Keep the conversation, signed state and model trace outside the portable file.
+        const play = PL.clone(version.play);
+        if (!PL.validateAnimation(play,{stage:'export'}).passed) {
+          notice.textContent = '请先处理战术中待修或待确认的问题，再下载 HTML。';
+          return;
+        }
+        const html = await PL.compilePortable({play,source:'ai'});
+        if (current()) PL.downloadPortable(html, play.title || '战术回放');
+      } catch {
+        if (current()) notice.textContent = '未能下载 HTML，请重试。';
+      } finally {
+        window.removeEventListener('pagehide', cancel);
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+        label.textContent = '下载 HTML';
+      }
     }
 
     function openEditor(trigger) {
@@ -606,6 +648,42 @@
       if (focus) input.focus();
     }
 
+    function confirmDelete(item, trigger, inHistory = false) {
+      const id = item.sessionId;
+      const revision = item.stateRevision;
+      const label = item.current?.play.title || item.messages.find(m => m.role === 'user')?.text || item.input || '本次会话';
+      const dialog = PL.modal({
+        title:item.current ? '删除这套战术和会话？' : '删除这条会话？',
+        body:`<p>将删除「${esc(label.slice(0,80))}」的对话和全部生成版本，删除后无法恢复。已存入「我的战术」的草稿、正式作品和已下载的文件都会保留。</p><p role="alert"></p>`,
+        actions:'<button type="button" class="btn" data-close-dialog autofocus>取消</button><button class="btn danger" type="button" data-delete-session>确认删除</button>',
+        trigger
+      });
+      dialog.addEventListener('close', () => {
+        if (!disposed && inHistory && trigger.isConnected && !historyDialog?.open && !document.querySelector('dialog[open]')) showHistory(trigger);
+      },{once:true});
+      dialog.querySelector('[data-delete-session]').addEventListener('click', () => {
+        try {
+          const live = read(localStorage.getItem(sessionKey(id)));
+          if (live?.stateRevision > revision || item.stateRevision > revision) {
+            dialog.querySelector('[role="alert"]').textContent = '另一标签页已更新此会话，请重新打开后确认。';
+            return;
+          }
+          // A small tombstone also guards against stale snapshots from another tab.
+          if (live) localStorage.setItem(sessionKey(id), JSON.stringify({closed:true}));
+        } catch {
+          dialog.querySelector('[role="alert"]').textContent = '浏览器存储不可用，删除失败。请重试。';
+          return;
+        }
+        memory.set(id,{closed:true});
+        if (id === state.sessionId) {
+          cancelActive();
+          switchSession(fresh(),false,false,false);
+        }
+        dialog.close();
+        PL.toast('会话已删除');
+      });
+    }
+
     function showHistory(trigger) {
       const entries = historySessions().filter(item=>item.sessionId !== state.sessionId);
       const date = new Intl.DateTimeFormat('zh-CN',{ month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit' });
@@ -617,10 +695,17 @@
         <button class="agent-history-item" type="button" data-agent-history="${esc(item.sessionId)}">
           <strong>${esc(title(item))}</strong>
           <span>${esc(badge(item))}${item.updatedAt ? ' · ' + esc(date.format(item.updatedAt)) : ''}</span>
-        </button></li>`).join('')}</ul>` : '<p>暂无可继续的会话。</p>';
+        </button>
+        <button class="btn ghost" type="button" data-delete-history="${esc(item.sessionId)}" aria-label="删除会话 ${esc(title(item).slice(0,40))}">${PL.icon('trash',16)}删除</button></li>`).join('')}</ul>` : '<p>暂无可继续的会话。</p>';
       const dialog = PL.modal({ title:'历史会话', body:list, trigger, className:'agent-history-dialog' });
       historyDialog = dialog;
       dialog.addEventListener('click', event => {
+        const remove = event.target.closest('[data-delete-history]');
+        if (remove) {
+          const item = entries.find(session=>session.sessionId === remove.dataset.deleteHistory);
+          if (item) confirmDelete(item,trigger,true);
+          return;
+        }
         const row = event.target.closest('[data-agent-history]');
         if (!row) return;
         dialog.addEventListener('close',()=>{
@@ -652,6 +737,7 @@
       switch (control.dataset.agentAction) {
         case 'reset': switchSession(fresh(),false); break;
         case 'history': showHistory(control); break;
+        case 'delete': confirmDelete(state,control); break;
         case 'answer': answerQuestion(state.question?.choices[value]); break;
         case 'cancel-question': void send('', 'cancel_question'); break;
         case 'stop': cancelActive(); break;
@@ -667,6 +753,7 @@
           chooseFrame(selectedVersion().play.frames[timeline.at(state.view.t).index].id);
           input.focus();
           break;
+        case 'download': void downloadVersion(control); break;
         case 'edit': openEditor(control); break;
       }
     }
@@ -707,6 +794,12 @@
     function resumePage(event) {
       if (!event.persisted) return;
       documentLeaving = false;
+      try {
+        if (read(localStorage.getItem(sessionKey(state.sessionId)))?.closed || hasFormal(state)) {
+          switchSession(fresh(),false,false,false);
+          return;
+        }
+      } catch { /* Keep in-memory work accessible if browser storage is unavailable. */ }
       active?.controller.abort();
       active = null;
       recoverInterrupted();
@@ -728,7 +821,21 @@
     part('storage').hidden = writable;
     renderConversation();
     renderReplay();
-    PL.pageLifecycle({ snapshot:()=>({sessionId:state.sessionId,resumed}), dispose() {
+    PL.pageLifecycle({ snapshot:()=>({sessionId:state.sessionId,resumed}), leave(proceed,cancel) {
+      if (!active) return proceed();
+      const dialog = PL.modal({
+        title:'战术仍在生成',
+        body:'<p>离开会停止本轮生成。已输入的需求和之前的版本会保留在历史会话中。</p>',
+        actions:'<button type="button" class="btn" data-keep-generating autofocus>继续等待</button><button type="button" class="btn primary" data-stop-generating>停止生成并离开</button>'
+      });
+      dialog.addEventListener('close',cancel,{once:true});
+      dialog.querySelector('[data-keep-generating]').addEventListener('click',()=>{ cancel(); dialog.close(); });
+      dialog.querySelector('[data-stop-generating]').addEventListener('click',()=>{
+        dialog.close();
+        cancelActive();
+        proceed();
+      });
+    }, dispose() {
       disposed = true;
       cancelActive();
       pause();

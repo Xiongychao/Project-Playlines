@@ -63,9 +63,11 @@ const cases = {};
 cases['NAV-T01'] = async ({page, origin, press, back, home, checkpoint}) => {
   await go(page,origin);
   assert.equal(await title(page),'我的战术');
+  assert.equal(await page.locator('[href="#generate"],[data-route="generate"]').count(),0);
+  assert.equal(await page.getByRole('link',{name:'战术 Agent',exact:true}).count(),1);
   const expected = await configure(page,press,{tab:'saved',category:'挡拆',tag:'验收标签',q:'验收挡拆'});
   const sources = [
-    ['教学库','#teaching'],['AI 生成','#generate'],['教学回放','#player?id=roll'],
+    ['教学库','#teaching'],['战术 Agent','#agent'],['旧生成链接','#generate'],['教学回放','#player?id=roll'],
     ...['play','images','steps','text'].map(tab=>[`个人${tab}`,`#player?id=qa-pnr&tab=${tab}`]),
     ['编辑器','#editor?id=qa-pnr'],['草稿预览','#editor?id=qa-pnr'],['图例','#legend'],
     ['练习','#player?id=action-lab'],['异常','#nav-no-page'],
@@ -73,6 +75,11 @@ cases['NAV-T01'] = async ({page, origin, press, back, home, checkpoint}) => {
   const actual = [];
   for (const [label, hash] of sources) {
     await go(page,origin,hash);
+    if (hash === '#generate' || hash === '#agent') {
+      await waitHash(page,'#agent');
+      await heading(page,'教练战术 Agent').waitFor();
+      assert.equal(await page.locator('.creator-form').count(),0);
+    }
     if (label === '草稿预览') await press(edit(page,'preview'));
     await press(home());
     await heading(page,'我的战术').waitFor();

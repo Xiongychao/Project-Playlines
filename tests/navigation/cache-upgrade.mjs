@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { normalizePlan } from '../../lib/generation.mjs';
+import { plan } from '../model-fixture.mjs';
 import { builtFiles } from '../../scripts/build.mjs';
 import { switchableOrigin } from '../court-host.mjs';
 import { eventually } from '../playwright.mjs';
@@ -64,7 +66,9 @@ export async function runCacheUpgrade({ browser, origin, baseline, output }) {
       page.on('pageerror',error=>errors.push(error.message));
       await page.goto(`${proxy.url}/#generate`);
       await page.getByLabel('你的战术需求').fill('旧版已保存的导航升级验证需求');
-      await page.getByRole('button',{name:'查看离线示例'}).click();
+      // The pinned baseline alone has a single-turn generator. An actual result must survive the upgrade.
+      await page.route('**/api/generate',route=>route.fulfill({json:{source:'ai',play:normalizePlan(plan())}}));
+      await page.getByRole('button',{name:'生成战术应用'}).click();
       await page.frameLocator('iframe').locator('#ready').waitFor();
       const oldTitle = await page.frameLocator('iframe').locator('#title').innerText();
       const oldGeneration = await saved(page,'playlines-creator-v1');
@@ -125,14 +129,24 @@ export async function runCacheUpgrade({ browser, origin, baseline, output }) {
       await collect(2,page,{oldBuild:old.id,newBuild:candidate.id,cacheKeys:keys,assetHashes:cached,
         offlineRoutes:['#personal','#teaching',...new Set([`#player?id=${activeRoll}`,'#player?id=roll']),'#player?id=qa-pnr','#editor?id=qa-pnr','草稿预览','#editor?id=qa-pnr']});
       await home.click();
-      await page.getByRole('link',{name:'AI 生成'}).click();
-      assert.equal(await page.frameLocator('iframe').locator('#title').innerText(),oldTitle);
-      assert.equal(await page.getByLabel('你的战术需求').inputValue(),oldGeneration.prompt);
-      assert.deepEqual(await saved(page,'playlines-v1'),oldRecords);
-      assert.deepEqual(await saved(page,'playlines-creator-v1'),oldGeneration);
+      const upgraded = await saved(page,'playlines-v1');
+      const migrated = upgraded.find(row=>row.draft?.title===oldTitle);
+      assert.ok(migrated, '旧生成作品迁入个人草稿');
+      assert.deepEqual(migrated.draft.frames,oldGeneration.result.play.frames);
+      assert.deepEqual(migrated.draft.generation,{source:'ai',prompt:oldGeneration.result.prompt});
+      assert.deepEqual(upgraded.filter(row=>row.id!==migrated.id),oldRecords);
+      await page.goto(new URL('#editor?id='+migrated.id,proxy.url).href);
+      await page.locator('.ed-court svg').waitFor();
+      assert.equal(await page.evaluate(id=>PL.getDraft(id).title,migrated.id),oldTitle);
+      await page.reload();
+      await page.locator('.ed-court svg').waitFor();
+      assert.deepEqual(await saved(page,'playlines-v1'),upgraded);
+      await page.goto(new URL('#generate',proxy.url).href);
+      await waitHash(page,'#agent');
+      await page.getByRole('heading',{name:'教练战术 Agent',exact:true}).waitFor();
       assert.deepEqual(errors,[]);
       await collect(3,page,{formalIds:oldRecords.filter(row=>row.formal).map(row=>row.id),
-        draftIds:oldRecords.filter(row=>row.draft).map(row=>row.id),oldTitle,prompt:oldGeneration.prompt,unchanged:true,errors});
+        draftIds:oldRecords.filter(row=>row.draft).map(row=>row.id),oldTitle,migratedId:migrated.id,prompt:migrated.draft.generation.prompt,originalRecordsUnchanged:true,errors});
     } catch (error) {
       const screenshot = `cache-upgrade/NAV-T18-${environmentId}-failure.png`;
       await context.pages().at(-1)?.screenshot({path:join(output,screenshot)}).catch(()=>{});

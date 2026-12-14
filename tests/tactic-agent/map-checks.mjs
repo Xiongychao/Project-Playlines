@@ -100,7 +100,7 @@ const desktopTransport = desktop('25','F4','transport');
 const late = controlled('28','controlled-late','ignored');
 const restoredQuestion = controlled('26','controlled-question','reload');
 const controlledTransport = controlled('25','controlled-comparison','common-anchor');
-add('TA-T01','D',['entry','input_send','return','legacy_entry'],[entry]);
+add('TA-T01','D',['entry','input_send','return','single_agent_entry'],[entry]);
 add('TA-T01','D',['status_pending','status_history'],[controlled('01','controlled-workspace','entry-states')]);
 add('TA-T01','D',['status_question'],[clarifies]);
 add('TA-T01','D',['status_result'],[creation]);
@@ -135,8 +135,8 @@ solitary('30','D', [
   ['controlled-网络','failure-retains-play','network_model','old_replay'],['controlled-用量','failure-retains-play','rate_limit'],
   ['controlled-storage','unsaved','storage_failure'],
 ],controlled);
-solitary('36','D',[['controlled-offline-and-failed-online','distinct-source','offline_label','model_error_visible','no_fixture_fallback']],controlled);
-add('TA-T42','G',['agent_entry','return_to_generate','browser_back','session_retained'],[entry,desktop('42','history','back-from-original-entry')]);
+solitary('36','D',[['controlled-offline-and-failed-online','distinct-source','retired_route_redirect','model_error_visible','no_fixture_fallback']],controlled);
+add('TA-T42','G',['agent_entry','return_to_home','browser_back','session_retained'],[entry,desktop('42','history','back-from-original-entry')]);
 add('TA-T37','P',['public_no_login','fresh_f6','clarification','answer','real_tool_chain','shots_and_possession','replay',
   'step_point_one','suffix_revision','compare','refresh','save_reopen'],['public/TA-T37/F6/public-flow']);
 

@@ -28,6 +28,7 @@ document.getElementById('open').addEventListener('click',async event=>{
   localStorage.setItem(${js(key)},${js(states)});
   localStorage.removeItem('playlines.player.roll');
   localStorage.removeItem('playlines.player.defense');
+  localStorage.removeItem('playlines.player.hc-v1-wnba-hedge-low-help');
   localStorage.removeItem('playlines.player.qa-pnr');
   sessionStorage.setItem('nav-ios-run',${js(run)});
   location.assign(target);

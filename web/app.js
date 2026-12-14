@@ -224,7 +224,7 @@
     return '#'+view+(query.size?'?'+query:'');
   };
 
-  const validViews = new Set(['personal','teaching','player','editor','legend','generate','agent']);
+  const validViews = new Set(['personal','teaching','player','editor','legend','agent']);
   const navStorageKey = 'playlines-navigation-v1';
   const spaceKey = 'playlinesNavigation';
   const previews = new Map();
@@ -246,6 +246,7 @@
   }
 
   function newEntry(hash, index, from = null) {
+    if (hash.split('?')[0] === '#generate') hash = '#agent';
     const route = readRoute(hash);
     if (route.view === 'editor' && (route.id === undefined || route.id === 'new')) {
       route.id = PL.newId();
@@ -266,7 +267,15 @@
   function entryAtAddress() {
     const marker = history.state?.[spaceKey];
     const entry = marker?.session === navigation.session && navigation.entries[marker.key];
-    return entry?.hash === location.hash ? entry : null;
+    if (entry?.hash !== location.hash) return null;
+    if (entry.route.view === 'generate') {
+      entry.hash = '#agent';
+      entry.route = {view:'agent'};
+      delete entry.snapshot;
+      delete entry.position;
+      setAddress(entry);
+    }
+    return entry;
   }
 
   function remember() {
@@ -275,7 +284,7 @@
 
   function matchTrigger(node) {
     if (!(node instanceof HTMLElement) || !node.isConnected) return '';
-    for (const attr of ['data-menu','data-ed','data-command','data-legend-item','data-nav-home','data-agent-edit']) {
+    for (const attr of ['data-menu','data-ed','data-command','data-legend-item','data-nav-home','data-agent-edit','data-reference']) {
       if (!node.hasAttribute(attr)) continue;
       const value = node.getAttribute(attr);
       const context = node.getAttribute('data-value');
@@ -354,8 +363,7 @@
     if (view === 'personal') return '返回我的战术';
     if (view === 'teaching') return '返回教学库';
     if (view === 'legend') return '返回场上标识';
-    if (view === 'generate') return '返回 AI 生成';
-    if (view === 'agent') return '返回战术 Agent';
+    if (view === 'agent' || view === 'generate') return '返回战术 Agent';
     if (view === 'editor') return '返回画板';
     if (view === 'player' && entry.route.view === 'player' && !entry.route.preview) return '返回上一战术';
     return PL.getPlay(source.route.id)?.side === 'personal' && source.route.id !== 'action-lab' ? '返回战术回放' : '返回教学回放';
@@ -483,7 +491,7 @@
   function header(route) {
     const player = route.view === 'player' && (route.preview ? PL.getPreview() : PL.getPlay(route.id));
     const active = route.view === 'teaching' || route.view === 'legend' || (player && (player.side !== 'personal' || player.id === 'action-lab')) ? 'teaching' :
-      ['generate','agent'].includes(route.view) ? route.view : 'personal';
+      route.view === 'agent' ? 'agent' : 'personal';
     masthead.innerHTML = `<div class="topbar"><div class="topbar-inner">
       <a class="brand" href="#personal" data-route="personal" aria-label="Playlines 首页">${logo}<span>Playlines<span class="brand-period">.</span></span></a>
       <nav class="main-nav" aria-label="工作区">
@@ -541,10 +549,10 @@
     current = entry;
     const {route, snapshot} = entry;
     header(route);
-    const details = !['personal','teaching','generate'].includes(route.view);
+    const details = !['personal','teaching'].includes(route.view);
     document.body.classList.toggle('has-page-navigation',details);
     root.className = `app-main view-${route.view}${details ? ' app-detail' : ''}`;
-    const mobileNew = (route.view === 'legend' || (route.view === 'player' && !route.preview)) && routeExists(entry)
+    const mobileNew = (['legend','agent'].includes(route.view) || (route.view === 'player' && !route.preview)) && routeExists(entry)
       ? '<div class="page-mobile-tools"><a class="btn" data-route="editor" href="#editor?id=new">新建战术</a></div>' : '';
     root.innerHTML = details ? `${detailNavigation(entry)}<div class="page-scroll"><div class="page-content"></div>${mobileNew}</div>` : '';
     const surface = details ? root.querySelector('.page-content') : root;
@@ -552,7 +560,6 @@
     switch (route.view) {
       case 'personal':
       case 'teaching': renderLibrary(surface, entry); break;
-      case 'generate': dispose = PL.renderGenerator?.(surface,{snapshot,reload}); break;
       case 'agent': dispose = PL.renderTacticAgent?.(surface,{snapshot}); break;
       case 'legend': dispose = PL.renderLegend?.(surface,{snapshot}); break;
       case 'editor':
@@ -666,7 +673,7 @@
       <section class="library-body" aria-label="${heading}列表">
         <div class="library-heading"><h2>${teaching?'教学示范':'战术列表'}</h2>
         <div class="library-links"><a class="inline-link" href="${teaching?'#legend':'#teaching'}" data-route="${teaching?'legend':'teaching'}">${i(teaching?'layers':'book',16)} ${teaching?'动作图例':'浏览教学库'} ${i('chevron-right',14)}</a>
-        ${teaching?'<a class="inline-link" href="#player?id=action-lab" data-route="player">动作图形练习</a><a class="inline-link" href="./core-actions.html">核心动作教学库</a><a class="inline-link" href="./action-calibration.html">动作校准示意</a>':'<a class="inline-link creator-button" href="#generate" data-route="generate">单次 AI 生成</a>'}</div></div>
+        ${teaching?'<a class="inline-link" href="#player?id=action-lab" data-route="player">动作图形练习</a><a class="inline-link" data-reference="core" href="./core-actions.html">核心动作教学库</a><a class="inline-link" data-reference="calibration" href="./action-calibration.html">动作校准示意</a>':''}</div></div>
         <div id="library-controls"></div>
         <div class="list-meta" id="list-meta"></div>
         <div id="library-results"></div>
@@ -717,7 +724,7 @@
       } else if (!teaching && entries.length===0) {
         results.innerHTML = `<div class="empty-state"><span class="empty-icon">${i('court',29)}</span><h3>还没有个人战术</h3>
           <p>从一张球场开始，布置你的第一套战术。</p>
-          <div class="creator-actions"><a class="btn primary" data-route="editor" href="#editor?id=new">${i('plus',17)} 开始画战术</a>
+          <div class="empty-actions"><a class="btn primary" data-route="editor" href="#editor?id=new">${i('plus',17)} 开始画战术</a>
           <button class="btn" type="button" data-copy-example>添加挡拆示例</button></div></div>`;
       } else {
         const nba = teaching && local.source==='NBA 案例' && !q && !local.category && !local.tag;
@@ -874,6 +881,12 @@
   document.addEventListener('click',event=>{
     const back = event.target.closest('[data-nav-back]');
     if (back) { PL.back(back); return; }
+    const reference = event.target.closest('a[data-reference]');
+    if (reference && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+      capture(reference);
+      try { sessionStorage.setItem('playlines-reference', JSON.stringify({target:reference.href, originKey:window.navigation?.currentEntry?.key, at:Date.now()})); } catch {}
+      return;
+    }
     const link=event.target.closest('a[data-route]');
     if (!link || event.button!==0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.defaultPrevented) return;
     const href=link.getAttribute('href');
@@ -883,7 +896,30 @@
     event.preventDefault();
     PL.go(name,Object.fromEntries(new URLSearchParams(query)),{trigger:link});
   });
+  // Migrate only real, unedited output. A linked draft may already have been deleted.
+  function migrateLastResult() {
+    const key = 'playlines-creator-v1';
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return;
+      const {result} = JSON.parse(raw);
+      if (!result) return;
+      if (result.source === 'ai' && !result.draftId) {
+        const {play,prompt,source} = result;
+        if (!play?.frames?.length || !play.frames.every(frame => Array.isArray(frame.players))) return;
+        const records = editableRecords();
+        if (!records.some(row => row.importedCreatorResult)) {
+          const id = PL.newId();
+          const draft = {...play, id, side:'personal', generation:{prompt,source}};
+          putRecords([...records,{id,draft,formal:null,date:Date.now(),importedCreatorResult:true}]);
+        }
+      }
+      if (localStorage.getItem(key) === raw) localStorage.removeItem(key);
+    } catch { /* Keep the original until storage is writable. */ }
+  }
+
   PL.start = () => {
+    migrateLastResult();
     history.scrollRestoration = 'manual';
     try { navigation = JSON.parse(sessionStorage.getItem(navStorageKey)); } catch {}
     let entry = navigation?.entries && entryAtAddress();

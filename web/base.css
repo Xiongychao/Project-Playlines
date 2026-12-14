@@ -71,6 +71,7 @@ svg { display: block; }
 .main-nav a.active::after { content:""; position:absolute; left: 0; right: 0; bottom:0; height:2px; border-radius:5px 5px 0 0; background: var(--accent); }
 .main-nav a:hover { color: var(--accent); }
 .top-actions { display:flex; gap:9px; align-items:center; }
+.topbar :is(.brand, .main-nav a, .top-actions .btn) { min-width:44px; min-height:44px; justify-content:center; }
 .agent-entry-button.is-active { color: var(--forest); background: var(--teal-soft); border-color: #a9c2b6; }
 .review-button { border-color: var(--line); color: #454f47; font-size: 13px; }
 .review-button.is-active { color: var(--teal); background: var(--teal-soft); border-color: #d4e5de; }
@@ -274,18 +275,20 @@ body:has(.pl-present) #masthead { display: none; }
   .review-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .flow-grid { grid-template-columns:1fr; }
 }
-@media (max-width: 495px) {
-  .app-main { padding:14px 12px 32px; }
-  .topbar-inner { min-height:56px; padding:0 10px; gap:12px; }
-  .main-nav { gap:10px; }
+@media (max-width: 575px) {
+  .topbar-inner { min-height:56px; padding:0 8px; gap:6px; }
+  .main-nav { gap:4px; }
   .main-nav a { font-size:12px; }
   .brand { font-size:18px; gap:4px; }
   .brand-mark, .brand-mark svg { width:24px; height:24px; }
   .top-actions { gap:5px; }
-  .top-actions .btn { width:32px; min-height:32px; padding:0; }
+  .top-actions .btn { width:44px; padding:0; }
   .top-actions .btn span { display:none; }
-  .top-actions .agent-entry-button { width:auto; min-height:44px; padding:0 8px; font-size:12px; gap:4px; }
+  .top-actions .agent-entry-button { width:auto; padding:0 8px; font-size:12px; gap:4px; }
   .top-actions .agent-entry-button span { display:inline; }
+}
+@media (max-width: 495px) {
+  .app-main { padding:14px 12px 32px; }
   .library-hero { min-height:188px; }
   .hero-copy { padding:20px 16px; }
   .hero-copy p { max-width:245px; margin-bottom:15px; }
@@ -309,3 +312,7 @@ body:has(.pl-present) #masthead { display: none; }
 @media (prefers-reduced-motion:reduce) {
   *, *::before, *::after { scroll-behavior:auto!important; transition:none!important; }
 }
+
+.empty-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 9px 0; }
+.empty-actions button { white-space: normal; }
+.library-links { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 14px; }

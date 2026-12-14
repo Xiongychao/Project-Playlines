@@ -54,17 +54,18 @@ test('generation waiting state and direct Agent entry are readable at desktop an
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
         assert.equal(await page.locator('a[data-route="agent"]').count(),1);
         await page.getByRole('button',{name:'返回我的战术',exact:true}).click();
-        await page.getByRole('link',{name:'单次 AI 生成',exact:true}).click();
-        await page.waitForURL('**/#generate');
-        assert.equal(await page.getByRole('link',{name:'战术 Agent',exact:true}).count(),1);
-        await context.route('**/api/generate',async route=>{
+        assert.equal(await page.locator('a[href="#generate"]').count(),0);
+        await page.getByRole('link',{name:'战术 Agent',exact:true}).click();
+        await context.route('**/api/tactic-agent',async route=>{
+          const body = route.request().postDataJSON();
           await gate.promise;
-          await route.fulfill({json:{source:'ai',play}});
+          await route.fulfill({json:{sessionId:body.sessionId,requestId:body.requestId,stateRevision:1,
+            stateToken:'fixture-state',messages:[{role:'user',text:body.input}],status:'ready',version:{id:'first',play}}});
         });
-        await page.getByLabel('你的战术需求').fill('底线反切接球');
-        const submit = page.locator('[data-generate]');
+        await part(page,'input').fill('底线反切接球');
+        const submit = part(page,'send');
         await submit.click();
-        assert.equal(await submit.innerText(),'生成中…');
+        assert.equal(await submit.innerText(),'处理中…');
         assert.equal(await submit.isDisabled(),true);
         await submit.hover();
         await eventually(async () => assert.ok(await submit.evaluate(button => {
@@ -78,8 +79,8 @@ test('generation waiting state and direct Agent entry are readable at desktop an
         gate.resolve();
         await eventually(async () => {
           assert.equal(await submit.isDisabled(),false);
-          assert.equal(await submit.innerText(),'生成战术应用');
-          assert.equal(await page.locator('.creator-result h2').innerText(),play.title);
+          assert.equal(await submit.innerText(),'发送');
+          assert.ok((await part(page,'replay').innerText()).includes(play.title));
         });
       } finally {
         gate.resolve();

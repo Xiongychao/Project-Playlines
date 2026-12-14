@@ -158,3 +158,25 @@ test('v3 · reject model-supplied results, duplicate actors, cycles, dangling re
     assert.equal(normalizeEvents(proposal).ok,false,change.toString());
   }
 });
+
+test('explicit catch following a pass shares its contact without inventing another possession',async()=>{
+  const proposal=structuredClone(plan);
+  proposal.events.splice(3,0,{id:'catch',kind:'receive',actors:{player:'o2'},after:['p','d']});
+  proposal.events.at(-1).after=['catch'];
+  const {result}=await drive([record,({snapshotId})=>['check_tactic',{snapshotId,plan:proposal}]]);
+  assert.equal(result.status,'ready',JSON.stringify(result.issues));
+  assert.deepEqual(result.version.play.frames.map(frame=>frame.ball),['o3','o3','o2',null]);
+  const evidence=rule=>result.trace.checks.find(check=>check.rule===rule).actual;
+  assert.deepEqual(evidence('proof.pass').frameIds,evidence('proof.receive').frameIds);
+  assert.equal(evidence('proof.receive').eventId,'catch');
+  assert.deepEqual(proposal.events[3].after,['p','d']);
+  assert.deepEqual(normalizeEvents(proposal).plan.events[3].after,['d']);
+  const cyclic=structuredClone(proposal);
+  cyclic.events[2].after=['catch'];
+  assert.equal(normalizeEvents(cyclic).ok,false);
+  const mismatch=structuredClone(proposal);
+  mismatch.events[3].actors.player='o4';
+  const failed=await drive([record,({snapshotId})=>['check_tactic',{snapshotId,plan:mismatch}]]);
+  assert.notEqual(failed.result.status,'ready');
+  assert.ok(failed.result.trace.tools.some(t=>t.name==='check_tactic' && t.status==='failed'));
+});

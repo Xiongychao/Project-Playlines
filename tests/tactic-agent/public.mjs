@@ -22,7 +22,7 @@ async function navigate(page, url) {
   }
 }
 const expected = {
-  public_home:'公开生产首页、AI 生成及 Agent 无需登录即可打开',
+  public_home:'公开生产首页及 Agent 无需登录即可打开',
   public_dev:'公开 dev 可在无痕浏览器打开',
   accessible_source:'无登录可读取最终源码提交中的 Agent 文件',
   deployed_build:'生产页面、Service Worker 和 Agent 脚本对应最终构建',
@@ -50,7 +50,7 @@ try {
   assert.equal(historical.counts.plays,23);
   assert.equal(historical.counts.frames,259);
   await prod.screenshot({ path:join(output,'public-home.png'), fullPage:true });
-  await prod.getByRole('link',{ name:/^(单次 )?AI 生成$/ }).click();
+  assert.equal(await prod.locator('a[href="#generate"]').count(),0);
   await prod.getByRole('link',{ name:'战术 Agent',exact:true }).click();
   await prod.getByRole('heading',{ name:'教练战术 Agent',exact:true }).waitFor();
   await prod.screenshot({ path:join(output,'public-agent.png'), fullPage:true });
