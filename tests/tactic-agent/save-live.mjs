@@ -45,7 +45,7 @@ try {
   await page.getByRole('button',{name:'保存到我的战术',exact:true}).tap();
   await page.waitForURL(url=>url.hash==='#personal');
   const id = await page.evaluate(session=>{
-    const records = JSON.parse(localStorage.getItem('playlines-v1'));
+    const records = JSON.parse(localStorage.getItem(PL.storageKey('playlines-v1')));
     const row = records.find(record=>record.completedAgentSessionId===session);
     if (!row?.formal || records.length!==1 || row.draft) return null;
     return row.id;

@@ -4,7 +4,9 @@
   const masthead = document.getElementById('masthead');
   const overlay = document.getElementById('overlay');
   const clone = x => x == null ? x : JSON.parse(JSON.stringify(x));
-  const storageKey = 'playlines-v1';
+  const prefix = document.documentElement.dataset.storagePrefix || '';
+  PL.storageKey = key => prefix + key;
+  const storageKey = PL.storageKey('playlines-v1');
   const listDefaults = {
     personal: { q: '', category: '', tag: '', status: '' },
     teaching: { q: '', category: '', tag: '', source: '', side: 'offense' }
@@ -230,8 +232,8 @@
   };
 
   const validViews = new Set(['personal','teaching','player','editor','legend','agent']);
-  const navStorageKey = 'playlines-navigation-v1';
-  const spaceKey = 'playlinesNavigation';
+  const navStorageKey = PL.storageKey('playlines-navigation-v1');
+  const spaceKey = PL.storageKey('playlinesNavigation');
   const previews = new Map();
   let navigation;
   let current;
@@ -498,7 +500,7 @@
     const active = route.view === 'teaching' || route.view === 'legend' || (player && (player.side !== 'personal' || player.id === 'action-lab')) ? 'teaching' :
       route.view === 'agent' ? 'agent' : 'personal';
     masthead.innerHTML = `<div class="topbar"><div class="topbar-inner">
-      <a class="brand" href="#personal" data-route="personal" aria-label="Playlines 首页">${logo}<span>Playlines<span class="brand-period">.</span></span></a>
+      <a class="brand" href="#personal" data-route="personal" aria-label="Playlines 首页">${logo}${prefix ? '<small class="experiment-badge">实验版</small>' : ''}<span>Playlines<span class="brand-period">.</span></span></a>
       <nav class="main-nav" aria-label="工作区">
         <a class="${active==='personal'?'active':''}" href="#personal" data-route="personal" data-nav-home${route.view==='personal'?' aria-current="page"':''}>首页</a>
         <a class="${active==='teaching'?'active':''}" href="#teaching" data-route="teaching"${route.view==='teaching'?' aria-current="page"':''}>教学库</a>
@@ -889,7 +891,7 @@
     const reference = event.target.closest('a[data-reference]');
     if (reference && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
       capture(reference);
-      try { sessionStorage.setItem('playlines-reference', JSON.stringify({target:reference.href, originKey:window.navigation?.currentEntry?.key, at:Date.now()})); } catch {}
+      try { sessionStorage.setItem(PL.storageKey('playlines-reference'), JSON.stringify({target:reference.href, originKey:window.navigation?.currentEntry?.key, at:Date.now()})); } catch {}
       return;
     }
     const link=event.target.closest('a[data-route]');
@@ -903,7 +905,7 @@
   });
   // Migrate only real, unedited output. A linked draft may already have been deleted.
   function migrateLastResult() {
-    const key = 'playlines-creator-v1';
+    const key = PL.storageKey('playlines-creator-v1');
     try {
       const raw = localStorage.getItem(key);
       if (!raw) return;

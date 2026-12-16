@@ -2,6 +2,7 @@
   'use strict';
 
   const PL = window.PL;
+  const storageKey = PL.storageKey ?? (key => key);
   const steps = [0.1, 0.2, 0.3, 0.5, 0.8, 1];
   const tabLabels = { play: '回放', images: '图片', steps: '步骤', text: '文字' };
   const tolerance = 0.0005;
@@ -48,14 +49,14 @@
 
   function loadSettings(id) {
     try {
-      const settings = JSON.parse(localStorage.getItem(`playlines.player.${id}`));
+      const settings = JSON.parse(localStorage.getItem(storageKey(`playlines.player.${id}`)));
       if (settings && typeof settings === 'object') return settings;
-      return { step: Number(localStorage.getItem(`playlines.player.step.${id}`)) };
+      return { step: Number(localStorage.getItem(storageKey(`playlines.player.step.${id}`))) };
     } catch { return {}; }
   }
 
   function saveSettings(id, settings) {
-    try { localStorage.setItem(`playlines.player.${id}`, JSON.stringify(settings)); } catch {}
+    try { localStorage.setItem(storageKey(`playlines.player.${id}`), JSON.stringify(settings)); } catch {}
   }
 
   function safeLink(value) {

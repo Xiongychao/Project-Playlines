@@ -1415,7 +1415,7 @@
         modal='';
       });
     }
-    const personalTemplateKey='playlines-personal-action-templates-v1';
+    const personalTemplateKey=PL.storageKey('playlines-personal-action-templates-v1');
     const drillId='screen-drill';
     const drillCoverage={switch:'换防',over:'挤过',under:'绕后',hedge:'大延误',drop:'沉退',trap:'夹击'};
     const drillFinishes={roll:'顺下接球上篮','short-roll':'短顺下接球',pop:'外弹接投','holder-shot':'持球人出手'};

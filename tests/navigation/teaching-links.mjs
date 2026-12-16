@@ -18,7 +18,7 @@ const snapshot = page=>page.evaluate(()=>({
   ...Object.fromEntries([...document.querySelectorAll('#library-controls [data-field]')].map(node=>[node.dataset.field,node.value])),
   cards:[...document.querySelectorAll('.card-open')].map(node=>node.getAttribute('href')),
 }));
-const visit = page=>page.evaluate(()=>history.state?.playlinesNavigation?.key);
+const visit = page=>page.evaluate(()=>history.state?.[PL.storageKey('playlinesNavigation')]?.key);
 const revision = page=>page.locator('meta[name="playlines-build"]').getAttribute('content');
 
 async function run(browser, view, config, direct) {
@@ -82,7 +82,7 @@ async function run(browser, view, config, direct) {
     }
     await page.reload();
     await entry.waitFor({state:'attached'});
-    assert.equal(await page.title(),config.label+' · Playlines');
+    assert.equal(await page.title(),config.label+' · Playlines'+(process.env.PLAYLINES_EDITION==='experiment'?' 实验版':''));
     assert.equal(await entry.inputValue(),config.items.at(-1));
     await back.scrollIntoViewIfNeeded();
     result.nav = await Promise.all([back.boundingBox(),home.boundingBox()]);

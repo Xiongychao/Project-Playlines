@@ -9,14 +9,36 @@ import { buildActionTemplates, browserActionTemplateSource } from '../lib/animat
 import { buildActionCalibration, buildCoreActions, calibrationFile, referenceFile } from './build-action-review.mjs';
 import { browserTimelineSource } from './timeline-source.mjs';
 
+const edition = process.env.PLAYLINES_EDITION ?? 'standard';
+if (!['standard', 'experiment'].includes(edition)) throw new Error('未知的 Playlines 版本');
+const storagePrefix = edition === 'experiment' ? 'experiment:' : '';
+
+// The frozen teaching pages carry their own player and review storage. Scope
+// those scripts only in the hosted copy and pin the new script in its CSP.
+function scopeTeachingStorage(html) {
+  if (!storagePrefix) return html;
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  if (scripts.length !== 1) throw new Error('教学页脚本结构已改变，请复核存储隔离');
+  const source = scripts[0][1];
+  const hash = code => "'sha256-" + createHash('sha256').update(code).digest('base64') + "'";
+  if (!html.includes(hash(source))) throw new Error('教学页脚本指纹不匹配');
+  const scoped = `((localStorage) => {
+${source}
+})({
+  getItem: key => window.localStorage.getItem('${storagePrefix}' + key),
+  setItem: (key, value) => window.localStorage.setItem('${storagePrefix}' + key, value)
+});`;
+  return html.replace(hash(source), hash(scoped)).replace(scripts[0][0], () => '<script>' + scoped + '</script>');
+}
+
 // Keep the signed-off offline report untouched. Only hosted teaching pages get app navigation.
 function withTeachingNavigation(html, name) {
-  html = html.replace(/<title>[^<]*<\/title>/, `<title>${name} · Playlines</title>`)
+  html = scopeTeachingStorage(html).replace(/<title>[^<]*<\/title>/, `<title>${name} · Playlines${storagePrefix ? ' 实验版' : ''}</title>`)
     .replace('<h1>核心动作教学库</h1>', `<h1>${name}</h1>`)
     .replace('<span class="subtitle">攻防战术复核</span>', `<span class="subtitle">${name}</span>`);
   const script = `
       (() => {
-        const key = 'playlines-reference';
+        const key = '${storagePrefix}playlines-reference';
         try {
           const from = JSON.parse(sessionStorage.getItem(key));
           const navigationType = performance.getEntriesByType('navigation')[0]?.type;
@@ -142,7 +164,7 @@ export async function build() {
   const entryCode = await Promise.all(['../api/tactic-agent.mjs', '../server.mjs', '../lib/half-court-catalog.mjs',
     './build.mjs', './build-worker.mjs']
     .map((file) => readFile(new URL(file, import.meta.url), 'utf8')));
-  const revision = createHash('sha256').update([...contents, timelineScript, ruleScript, registration,
+  const revision = createHash('sha256').update([edition, ...contents, timelineScript, ruleScript, registration,
     templateScript, catalog, coreActions, calibration, ...serverCode, ...entryCode].join('\u0000')).digest('hex').slice(0, 18);
   const worker = text['sw.js']
     .replace('__REVISION__', revision)
@@ -152,6 +174,8 @@ export async function build() {
   await writeFile(new URL(agentCatalogFile, output), catalog);
   await Promise.all(builtFiles.map((name) => writeFile(new URL(name, output), ({
     'index.html': text['index.html'].replace('__SCRIPT_HASH__', scriptHash)
+      .replace('<html ', storagePrefix ? `<html data-storage-prefix="${storagePrefix}" ` : '<html ')
+      .replace('</title>', storagePrefix ? ' · 实验版</title>' : '</title>')
       .replace('<head>', `<head>\n<meta name="playlines-build" content="${revision}">`),
     'match.js': teachingBundle,
     'timeline-core.js': timelineScript,

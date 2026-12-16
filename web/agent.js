@@ -2,8 +2,8 @@
   'use strict';
 
   const PL = window.PL;
-  const legacyStorageKey = 'playlines-tactic-agent-v1';
-  const sessionPrefix = 'playlines-tactic-agent-session:';
+  const legacyStorageKey = PL.storageKey('playlines-tactic-agent-v1');
+  const sessionPrefix = PL.storageKey('playlines-tactic-agent-session:');
   const inputLimit = 1400;
   const esc = value => PL.escape(value ?? '');
   const seconds = value => Number(value).toFixed(1);

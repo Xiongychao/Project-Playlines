@@ -2,6 +2,12 @@
 
 面向教练和队员的五对五战术工作台。教练可以手工布阵、编排关键帧和防守分支，也可以用自然语言生成可独立打开的战术回放。队员可用回放、图片、步骤和文字复盘。
 
+## 实验版
+
+`feature/experiment` 对应独立的妙搭实验应用。使用 `npm run dev:experiment` 启动 [本机实验版](http://127.0.0.1:4318/)，使用 `npm run build:experiment` 构建。部署时确认标题有「实验版」、页面的 `data-storage-prefix` 为 `experiment:`，且已单独配置服务端 `PLAYLINES_AI_API_KEY` 与 `PLAYLINES_AGENT_STATE_SECRET`。普通构建保留原存储行为。两种构建写入同一份 `dist/`，并行开发时应使用独立目录。
+
+实验版隔离个人战术、草稿、Agent 会话、播放偏好、教学备注和导航记录。旧版的迁移过程也只在各自前缀内运行。同源地址仍共享浏览器存储配额，前缀只防止应用正常操作时互相读写。启动实验版后运行 `node tests/experiment-isolation.mjs`，以临时浏览器上下文检查旧数据不变。
+
 ## 本机运行
 
 需要 Node.js 22 或更新版本。运行时只有 Node.js 标准库依赖。

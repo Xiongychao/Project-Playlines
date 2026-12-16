@@ -65,6 +65,12 @@ svg { display: block; }
 .brand-mark { display: block; color: #fff4eb; background: var(--accent); width:31px; height:31px; border-radius: 8px; }
 .brand-mark svg { width:31px; height:31px; }
 .brand-period { color: var(--accent); }
+.experiment-badge { order:1; font:700 11px/1.4 system-ui,sans-serif; letter-spacing:0; padding:2px 5px; border-radius:5px; background:#ffebd9; color:#8b3611; white-space:nowrap; }
+@media (max-width: 540px) {
+  .brand:has(.experiment-badge) > span:last-child { display:none; }
+  .brand:has(.experiment-badge) { flex-direction:column; gap:1px; }
+  .brand .experiment-badge { padding:0 3px; font-size:10px; }
+}
 .main-nav { display:flex; align-self:stretch; flex:1; gap:29px; white-space:nowrap; }
 .main-nav a { display:flex; align-items:center; position: relative; font-size:14px; font-weight: 660; color: var(--muted); padding: 0 2px; }
 .main-nav a.active { color: var(--ink); font-weight: 760; }
